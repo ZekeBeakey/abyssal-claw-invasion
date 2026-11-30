@@ -1,5 +1,6 @@
 #include "raylib.h"
 #include "raymath.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -11,7 +12,7 @@ enum class EnemyType {
     SKIRMISHER, // Skitter-Claw / Acid-Spitter
     FLANKER,    // Sidestep-Crab / Venom-Flanker
     BRUISER,    // Iron-Shell / Magma-Mortar
-    COMMANDER   // Claw-Lord (Wave 5, 10, 15... miniboss)
+    COMMANDER   // Claw Lord (Wave 5, 10, 15... miniboss)
 };
 
 enum class EnemyState {
@@ -323,7 +324,7 @@ struct HealthPickup {
 };
 
 static const char* ResolveEnemyName(EnemyType type, bool isRanged) {
-    if (type == EnemyType::COMMANDER) return "Claw-Lord";
+    if (type == EnemyType::COMMANDER) return "Claw Lord";
     if (isRanged) {
         switch (type) {
             case EnemyType::SKIRMISHER: return "Acid-Spitter";
@@ -340,10 +341,6 @@ static const char* ResolveEnemyName(EnemyType type, bool isRanged) {
     }
 }
 
-static const char* EnemyArchetypeName(const Enemy& e) {
-    return e.name;
-}
-
 static PowerUpCard MakePowerUpCard(PowerUpId id) {
     switch (id) {
         case PowerUpId::COUNTER_SURGE:
@@ -355,7 +352,7 @@ static PowerUpCard MakePowerUpCard(PowerUpId id) {
         case PowerUpId::BLADE_TEMPO:
             return {id, "Arc-Blade Tempo", "+12% Move Speed & +6 Base Dmg", ORANGE};
         case PowerUpId::VITALITY_SURGE:
-            return {id, "Aegis Hull Plating", "+25 Max HP, Full Heal & +6% Core Drop", GREEN};
+            return {id, "Aegis Hull Plating", "+25 Max HP, +25% HP Heal & +6% Core Drop", GREEN};
         case PowerUpId::SPARK_VAMPIRISM:
         default:
             return {PowerUpId::SPARK_VAMPIRISM, "Bio-Siphon Matrix", "+1 Heal on Counter/Finisher & +10% Score", VIOLET};
@@ -401,7 +398,7 @@ static std::string FormatBuildSummary(const BuildState& build) {
         if (st > 0) {
             SuperUpgradeCard sc = MakeSuperUpgradeCard((SuperUpgradeId)i);
             if (!summary.empty()) summary += "  |  ";
-            summary += "[SUPER] ";
+            summary += "[SUPER CORE] ";
             summary += sc.title;
             if (st > 1) {
                 summary += " x" + std::to_string(st);
@@ -422,7 +419,7 @@ static std::string FormatBuildSummary(const BuildState& build) {
     }
 
     if (summary.empty()) {
-        return "Standard Exo-Loadout (No mods drafted yet)";
+        return "Standard Exo-Loadout (No core upgrades drafted yet)";
     }
     return summary;
 }
@@ -462,8 +459,8 @@ static Enemy MakeEnemy(EnemyType type, Vector2 spawnPos, int wave, bool rangedVa
     e.flankSign = (GetRandomValue(0, 1) == 0) ? -1.0f : 1.0f;
     e.attackCooldown = (float)GetRandomValue(35, 105) / 100.0f;
 
-    float waveHpScale = 1.0f + (wave - 1) * 0.16f;
-    float waveSpeedScale = 1.0f + fminf((wave - 1) * 0.015f, 0.10f);
+    float waveHpScale = 1.0f + (wave - 1) * 0.10f;
+    float waveSpeedScale = 1.0f + fminf((wave - 1) * 0.01f, 0.12f);
 
     if (type == EnemyType::SKIRMISHER) {
         e.radius = 16.0f;
@@ -499,7 +496,8 @@ static Enemy MakeEnemy(EnemyType type, Vector2 spawnPos, int wave, bool rangedVa
         e.staggerResist = 0.35f;
         e.knockbackResist = 0.40f;
     } else {
-        float bossScale = 1.0f + ((wave / 5) - 1) * 0.35f;
+        // Claw Lord (Wave 5, 10, 15... boss)
+        float bossScale = 1.0f + ((wave / 5) - 1) * 0.30f;
         if (bossScale < 1.0f) bossScale = 1.0f;
         e.radius = 34.0f;
         e.maxHp = (int)(260.0f * bossScale);
@@ -520,17 +518,20 @@ static Enemy MakeEnemy(EnemyType type, Vector2 spawnPos, int wave, bool rangedVa
 
 static void SpawnWave(std::vector<Enemy>& enemies, int wave, int screenW, int screenH, SynthAudio& audio) {
     enemies.clear();
-    bool isBossWave = (wave > 0 && wave % 5 == 0);
+    const int maxEnemiesPerWave = 20;
+    bool isClawLordWave = (wave > 0 && wave % 5 == 0);
     int rangedChance = (wave <= 1) ? 18 : ((wave < 5) ? (22 + wave * 6) : (34 + (wave - 5) * 4));
     if (rangedChance > 58) rangedChance = 58;
 
-    if (isBossWave) {
+    if (isClawLordWave) {
         audio.Play(audio.bossAlert, 0.95f);
         Vector2 bossPos = {screenW * 0.5f, 54.0f};
         enemies.push_back(MakeEnemy(EnemyType::COMMANDER, bossPos, wave, false));
 
-        int escortCount = 2 + (wave / 5);
-        if (escortCount > 5) escortCount = 5;
+        int escortCount = 2 + (wave / 5) * 2;
+        int maxEscorts = maxEnemiesPerWave - (int)enemies.size();
+        if (escortCount > maxEscorts) escortCount = maxEscorts;
+
         for (int i = 0; i < escortCount; ++i) {
             Vector2 pos = PickPerimeterSpawn(i + 1, screenW, screenH);
             EnemyType escortType = (i == 0) ? EnemyType::BRUISER
@@ -542,7 +543,7 @@ static void SpawnWave(std::vector<Enemy>& enemies, int wave, int screenW, int sc
     }
 
     int count = 2 + wave;
-    if (count > 8) count = 8;
+    if (count > maxEnemiesPerWave) count = maxEnemiesPerWave;
 
     for (int i = 0; i < count; ++i) {
         Vector2 pos = PickPerimeterSpawn(i, screenW, screenH);
@@ -571,7 +572,12 @@ static void ApplyHitToEnemy(Enemy& e, int damage, Vector2 hitDir, float baseKnoc
     float finalKnockback = baseKnockback * e.knockbackResist;
     float finalStagger = baseStagger * e.staggerResist;
 
-    if ((e.type == EnemyType::BRUISER || e.type == EnemyType::COMMANDER) && finalStagger < 0.14f && !brokeWindup) {
+    if (e.type == EnemyType::COMMANDER && !brokeWindup) {
+        e.vel = Vector2Add(e.vel, Vector2Scale(hitDir, finalKnockback * 0.45f));
+        return;
+    }
+
+    if (e.type == EnemyType::BRUISER && finalStagger < 0.14f && !brokeWindup) {
         e.vel = Vector2Add(e.vel, Vector2Scale(hitDir, finalKnockback * 0.5f));
         return;
     }
@@ -629,7 +635,7 @@ static void DrawCrabSilhouette(Vector2 pos, float radius, const Enemy& e, Color 
     float cs = cosf(angle);
     float sn = sinf(angle);
 
-    auto toWorld = [&](float lx, float ly) -> Vector2 {
+    auto toWorldPos = [&](float lx, float ly) -> Vector2 {
         return {pos.x + lx * cs - ly * sn, pos.y + lx * sn + ly * cs};
     };
 
@@ -644,10 +650,10 @@ static void DrawCrabSilhouette(Vector2 pos, float radius, const Enemy& e, Color 
 
     float clawReach = radius * ((e.type == EnemyType::COMMANDER) ? 1.28f : 1.15f);
     float clawSpread = radius * 0.94f;
-    Vector2 leftClaw = toWorld(clawReach * 0.68f, -clawSpread);
-    Vector2 rightClaw = toWorld(clawReach * 0.68f, clawSpread);
-    Vector2 leftBase = toWorld(radius * 0.35f, -radius * 0.65f);
-    Vector2 rightBase = toWorld(radius * 0.35f, radius * 0.65f);
+    Vector2 leftClaw = toWorldPos(clawReach * 0.68f, -clawSpread);
+    Vector2 rightClaw = toWorldPos(clawReach * 0.68f, clawSpread);
+    Vector2 leftBase = toWorldPos(radius * 0.35f, -radius * 0.65f);
+    Vector2 rightBase = toWorldPos(radius * 0.35f, radius * 0.65f);
 
     float armThick = (e.type == EnemyType::COMMANDER) ? 6.5f : ((e.type == EnemyType::BRUISER) ? 5.0f : 3.5f);
     DrawLineEx(leftBase, leftClaw, armThick, trimColor);
@@ -658,20 +664,20 @@ static void DrawCrabSilhouette(Vector2 pos, float radius, const Enemy& e, Color 
     DrawCircleLines((int)rightClaw.x, (int)rightClaw.y, radius * 0.36f, trimColor);
 
     if (e.type == EnemyType::COMMANDER) {
-        Vector2 hornTip = toWorld(radius * 1.15f, 0.0f);
-        Vector2 hornL = toWorld(radius * 0.62f, -radius * 0.36f);
-        Vector2 hornR = toWorld(radius * 0.62f, radius * 0.36f);
+        Vector2 hornTip = toWorldPos(radius * 1.15f, 0.0f);
+        Vector2 hornL = toWorldPos(radius * 0.62f, -radius * 0.36f);
+        Vector2 hornR = toWorldPos(radius * 0.62f, radius * 0.36f);
         DrawLineEx(hornL, hornTip, 3.5f, GOLD);
         DrawLineEx(hornR, hornTip, 3.5f, GOLD);
     } else if (e.isRanged) {
-        Vector2 barrelTip = toWorld(radius * 1.22f, 0.0f);
-        Vector2 barrelBase = toWorld(radius * 0.45f, 0.0f);
+        Vector2 barrelTip = toWorldPos(radius * 1.22f, 0.0f);
+        Vector2 barrelBase = toWorldPos(radius * 0.45f, 0.0f);
         DrawLineEx(barrelBase, barrelTip, 3.5f, VIOLET);
         DrawCircleV(barrelTip, 3.5f, MAGENTA);
     }
 
-    Vector2 eyeL = toWorld(radius * 0.55f, -radius * 0.28f);
-    Vector2 eyeR = toWorld(radius * 0.55f, radius * 0.28f);
+    Vector2 eyeL = toWorldPos(radius * 0.55f, -radius * 0.28f);
+    Vector2 eyeR = toWorldPos(radius * 0.55f, radius * 0.28f);
     float eyeRSize = (e.type == EnemyType::COMMANDER) ? 3.5f : 2.5f;
     DrawCircleV(eyeL, eyeRSize, e.isRanged ? MAGENTA : YELLOW);
     DrawCircleV(eyeR, eyeRSize, e.isRanged ? MAGENTA : YELLOW);
@@ -756,9 +762,9 @@ static void DrawSweepingSlashArc(Vector2 origin, Vector2 aimDir, float innerR, f
     float centerAngle = atan2f(aimDir.y, aimDir.x);
     float dirSign = flipSweep ? -1.0f : 1.0f;
 
-    float activeSweep = Clamp(0.35f + 0.65f * sweepProgress, 0.25f, 1.0f);
-    float startA = centerAngle - halfArcRad * dirSign;
-    float endA = centerAngle + halfArcRad * dirSign * activeSweep;
+    float activeSpan = halfArcRad * Clamp(0.55f + 0.45f * sweepProgress, 0.35f, 1.0f);
+    float startA = centerAngle - activeSpan * dirSign;
+    float endA = centerAngle + activeSpan * dirSign;
     if (startA > endA) {
         float tmp = startA;
         startA = endA;
@@ -805,6 +811,7 @@ int main() {
     int playerHp = 100;
     int playerMaxHp = 100;
     Vector2 aimDir = {1.0f, 0.0f};
+    Vector2 lastMousePos = GetMousePosition();
 
     bool isDashing = false;
     float dashTimer = 0.0f;
@@ -820,7 +827,8 @@ int main() {
     bool isDashStrike = false;
     int comboStep = 0;
     float attackTimer = 0.0f;
-    float attackMaxTimer = 0.15f;
+    float attackMaxTimer = 0.22f;
+    float attackCooldown = 0.0f;
     float comboResetTimer = 0.0f;
     float inputBufferTimer = 0.0f;
     const float inputBufferWindow = 0.22f;
@@ -828,12 +836,17 @@ int main() {
     BuildState build;
     bool choosingUpgrade = false;
     bool choosingSuperUpgrade = false;
+    bool pendingUpgradeScreen = false;
+    float upgradeScreenDelayTimer = 0.0f;
+    const float upgradeScreenDelayDuration = 1.0f;
+
     PowerUpCard draftChoices[3];
     SuperUpgradeCard superChoices[3];
     int countersLanded = 0;
     int bestWave = 1;
     int bestScore = 0;
     bool playedDeathSound = false;
+    float animTime = 0.0f;
 
     float droneOrbitAngle = 0.0f;
     float droneFireTimer = 0.0f;
@@ -855,10 +868,25 @@ int main() {
 
     SpawnWave(enemies, wave, screenW, screenH, audio);
 
+    auto addPopup = [&](Vector2 pos, int amount, bool isFinisher, bool isCounter, bool isHeal = false) {
+        DamagePopup p;
+        p.pos = pos;
+        p.amount = amount;
+        p.timer = 0.0f;
+        p.maxTimer = 0.80f;
+        p.isFinisher = isFinisher;
+        p.isCounter = isCounter;
+        p.isHeal = isHeal;
+        popups.push_back(p);
+    };
+
     auto advanceToNextWave = [&]() {
         choosingUpgrade = false;
         choosingSuperUpgrade = false;
+        pendingUpgradeScreen = false;
+        upgradeScreenDelayTimer = 0.0f;
         wave++;
+        if (wave > bestWave) bestWave = wave;
         enemyProjectiles.clear();
         fireRings.clear();
         droneBolts.clear();
@@ -868,830 +896,653 @@ int main() {
     auto applyUpgrade = [&](PowerUpId id) {
         audio.Play(audio.upgradeChime, 1.0f);
         build.Add(id);
+        int healAmt = 0;
+
         if (id == PowerUpId::VITALITY_SURGE) {
             playerMaxHp += 25;
-            playerHp = playerMaxHp;
+            healAmt = (int)fmaxf(1.0f, (float)(playerMaxHp / 4));
+            playerHp = (int)fminf((float)playerMaxHp, (float)(playerHp + healAmt));
         } else {
-            playerHp = (int)fminf((float)playerMaxHp, (float)(playerHp + 15));
+            healAmt = (int)fmaxf(1.0f, (float)(playerMaxHp / 4));
+            playerHp = (int)fminf((float)playerMaxHp, (float)(playerHp + healAmt));
         }
 
-        DamagePopup boonPop;
-        boonPop.pos = {playerPos.x, playerPos.y - playerRadius - 18.0f};
-        boonPop.amount = 15;
-        boonPop.timer = 0.0f;
-        boonPop.maxTimer = 0.85f;
-        boonPop.isFinisher = true;
-        boonPop.isCounter = false;
-        boonPop.isHeal = true;
-        popups.push_back(boonPop);
-
+        if (healAmt > 0) {
+            addPopup({playerPos.x, playerPos.y - 26.0f}, healAmt, false, false, true);
+        }
         advanceToNextWave();
     };
 
     auto applySuperUpgrade = [&](SuperUpgradeId id) {
-        audio.Play(audio.upgradeChime, 1.18f);
+        audio.Play(audio.upgradeChime, 1.12f);
         build.AddSuper(id);
-        playerHp = (int)fminf((float)playerMaxHp, (float)(playerHp + 25));
-
-        DamagePopup superPop;
-        superPop.pos = {playerPos.x, playerPos.y - playerRadius - 22.0f};
-        superPop.amount = 25;
-        superPop.timer = 0.0f;
-        superPop.maxTimer = 0.95f;
-        superPop.isFinisher = true;
-        superPop.isCounter = true;
-        superPop.isHeal = true;
-        popups.push_back(superPop);
-
+        int healAmt = (int)fmaxf(1.0f, (float)(playerMaxHp / 4));
+        playerHp = (int)fminf((float)playerMaxHp, (float)(playerHp + healAmt));
+        if (healAmt > 0) {
+            addPopup({playerPos.x, playerPos.y - 26.0f}, healAmt, false, false, true);
+        }
         advanceToNextWave();
     };
 
-    while (!WindowShouldClose()) {
-        float rawDt = GetFrameTime();
-        if (rawDt > 0.05f) rawDt = 0.05f;
+    auto resetRun = [&]() {
+        playerPos = {screenW * 0.5f, screenH * 0.5f};
+        playerMaxHp = 100;
+        playerHp = playerMaxHp;
+        aimDir = {1.0f, 0.0f};
+        lastMousePos = GetMousePosition();
+        isDashing = false;
+        dashTimer = 0.0f;
+        dashCooldown = 0.0f;
+        dashStrikeFollowupTimer = 0.0f;
+        afterimageSpawnTimer = 0.0f;
+        isDashStrike = false;
+        comboStep = 0;
+        attackTimer = 0.0f;
+        attackCooldown = 0.0f;
+        comboResetTimer = 0.0f;
+        inputBufferTimer = 0.0f;
+        build.Reset();
+        choosingUpgrade = false;
+        choosingSuperUpgrade = false;
+        pendingUpgradeScreen = false;
+        upgradeScreenDelayTimer = 0.0f;
+        countersLanded = 0;
+        playedDeathSound = false;
+        droneOrbitAngle = 0.0f;
+        droneFireTimer = 0.0f;
+        wave = 1;
+        score = 0;
+        hitStopTimer = 0.0f;
+        screenShakeTimer = 0.0f;
+        enemyProjectiles.clear();
+        fireRings.clear();
+        droneBolts.clear();
+        popups.clear();
+        afterimages.clear();
+        sparks.clear();
+        pickups.clear();
+        SpawnWave(enemies, wave, screenW, screenH, audio);
+    };
 
-        if (IsKeyPressed(KEY_F1)) {
-            debugOverlay = !debugOverlay;
-        }
+    while (!WindowShouldClose()) {
+        float dt = GetFrameTime();
+        if (dt > 0.05f) dt = 0.05f;
+        animTime += dt;
+
         if (IsKeyPressed(KEY_M)) {
             audio.muted = !audio.muted;
         }
-
-        if (wave > bestWave) bestWave = wave;
-        if (score > bestScore) bestScore = score;
-
-        if (screenShakeTimer > 0.0f) {
-            screenShakeTimer -= rawDt;
-            if (screenShakeTimer <= 0.0f) screenShakeMag = 0.0f;
+        if (IsKeyPressed(KEY_F3)) {
+            debugOverlay = !debugOverlay;
         }
 
-        for (size_t i = 0; i < popups.size(); ) {
-            popups[i].timer += rawDt;
-            popups[i].pos.y -= 42.0f * rawDt;
-            if (popups[i].timer >= popups[i].maxTimer) {
-                popups.erase(popups.begin() + i);
-            } else {
-                ++i;
+        if (playerHp <= 0) {
+            if (!playedDeathSound) {
+                audio.Play(audio.gameOverTone, 0.92f);
+                playedDeathSound = true;
             }
-        }
-
-        for (size_t i = 0; i < afterimages.size(); ) {
-            afterimages[i].timer += rawDt;
-            if (afterimages[i].timer >= afterimages[i].maxTimer) {
-                afterimages.erase(afterimages.begin() + i);
-            } else {
-                ++i;
+            if (IsKeyPressed(KEY_R)) {
+                resetRun();
             }
-        }
-
-        for (size_t i = 0; i < sparks.size(); ) {
-            sparks[i].timer += rawDt;
-            sparks[i].pos = Vector2Add(sparks[i].pos, Vector2Scale(sparks[i].vel, rawDt));
-            sparks[i].vel = Vector2Scale(sparks[i].vel, powf(0.015f, rawDt));
-            if (sparks[i].timer >= sparks[i].maxTimer) {
-                sparks.erase(sparks.begin() + i);
-            } else {
-                ++i;
-            }
-        }
-
-        int activeAttackers = 0;
-        for (const Enemy& other : enemies) {
-            if (other.hp > 0 && (other.state == EnemyState::WINDUP || other.state == EnemyState::ATTACK)) {
-                activeAttackers++;
-            }
-        }
-        const int maxSimultaneousAttackers = (wave >= 4) ? 3 : 2;
-
-        if (hitStopTimer > 0.0f) {
-            hitStopTimer -= rawDt;
         } else if (choosingSuperUpgrade) {
-            int pickedSlot = -1;
-            if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) pickedSlot = 0;
-            else if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_KP_2)) pickedSlot = 1;
-            else if (IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_KP_3)) pickedSlot = 2;
-
-            if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
-                Vector2 m = GetMousePosition();
-                float cardW = 290.0f;
-                float cardH = 132.0f;
-                float gap = 20.0f;
-                float totalW = cardW * 3.0f + gap * 2.0f;
-                float startX = (screenW - totalW) * 0.5f;
-                float cardY = screenH * 0.5f - cardH * 0.5f + 16.0f;
-
-                for (int s = 0; s < 3; ++s) {
-                    Rectangle r = {startX + s * (cardW + gap), cardY, cardW, cardH};
-                    if (CheckCollisionPointRec(m, r)) {
-                        pickedSlot = s;
-                        break;
-                    }
-                }
-            }
-
-            if (pickedSlot >= 0 && pickedSlot < 3) {
-                applySuperUpgrade(superChoices[pickedSlot].id);
-            }
+            if (IsKeyPressed(KEY_ONE)) applySuperUpgrade(superChoices[0].id);
+            else if (IsKeyPressed(KEY_TWO)) applySuperUpgrade(superChoices[1].id);
+            else if (IsKeyPressed(KEY_THREE)) applySuperUpgrade(superChoices[2].id);
         } else if (choosingUpgrade) {
-            int pickedSlot = -1;
-            if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) pickedSlot = 0;
-            else if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_KP_2)) pickedSlot = 1;
-            else if (IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_KP_3)) pickedSlot = 2;
-
-            if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
-                Vector2 m = GetMousePosition();
-                float cardW = 290.0f;
-                float cardH = 126.0f;
-                float gap = 20.0f;
-                float totalW = cardW * 3.0f + gap * 2.0f;
-                float startX = (screenW - totalW) * 0.5f;
-                float cardY = screenH * 0.5f - cardH * 0.5f + 16.0f;
-
-                for (int s = 0; s < 3; ++s) {
-                    Rectangle r = {startX + s * (cardW + gap), cardY, cardW, cardH};
-                    if (CheckCollisionPointRec(m, r)) {
-                        pickedSlot = s;
-                        break;
-                    }
-                }
+            if (IsKeyPressed(KEY_ONE)) applyUpgrade(draftChoices[0].id);
+            else if (IsKeyPressed(KEY_TWO)) applyUpgrade(draftChoices[1].id);
+            else if (IsKeyPressed(KEY_THREE)) applyUpgrade(draftChoices[2].id);
+        } else if (pendingUpgradeScreen) {
+            upgradeScreenDelayTimer -= dt;
+            for (int i = 0; i < (int)popups.size(); ++i) {
+                popups[i].timer += dt;
+                popups[i].pos.y -= 36.0f * dt;
             }
+            popups.erase(std::remove_if(popups.begin(), popups.end(),
+                                       [](const DamagePopup& p) { return p.timer >= p.maxTimer; }),
+                           popups.end());
 
-            if (pickedSlot >= 0 && pickedSlot < 3) {
-                applyUpgrade(draftChoices[pickedSlot].id);
+            for (int i = 0; i < (int)sparks.size(); ++i) {
+                sparks[i].timer += dt;
+                sparks[i].pos = Vector2Add(sparks[i].pos, Vector2Scale(sparks[i].vel, dt));
+                sparks[i].vel = Vector2Scale(sparks[i].vel, powf(0.08f, dt));
+            }
+            sparks.erase(std::remove_if(sparks.begin(), sparks.end(),
+                                       [](const HitSpark& s) { return s.timer >= s.maxTimer; }),
+                           sparks.end());
+
+            if (upgradeScreenDelayTimer <= 0.0f) {
+                pendingUpgradeScreen = false;
+                upgradeScreenDelayTimer = 0.0f;
+                if (wave % 5 == 0) {
+                    RollSuperChoices(superChoices);
+                    choosingSuperUpgrade = true;
+                } else {
+                    RollDraftChoices(draftChoices);
+                    choosingUpgrade = true;
+                }
             }
         } else {
-            float dt = rawDt;
-
-            float moveSpeed = baseMoveSpeed * (1.0f + 0.12f * build.Get(PowerUpId::BLADE_TEMPO));
-            float dashCooldownMax = baseDashCooldownMax * powf(0.86f, (float)build.Get(PowerUpId::TEMPEST_DASH));
-            if (dashCooldownMax < 0.24f) dashCooldownMax = 0.24f;
-
-            if (dashCooldown > 0.0f) dashCooldown -= dt;
-            if (dashStrikeFollowupTimer > 0.0f) dashStrikeFollowupTimer -= dt;
-            if (inputBufferTimer > 0.0f) inputBufferTimer -= dt;
-            if (comboResetTimer > 0.0f && comboStep == 0 && !isDashStrike) {
-                comboResetTimer -= dt;
+            if (screenShakeTimer > 0.0f) {
+                screenShakeTimer -= dt;
+                if (screenShakeTimer < 0.0f) screenShakeTimer = 0.0f;
             }
 
-            if (playerHp <= 0) {
-                if (!playedDeathSound) {
-                    audio.Play(audio.gameOverTone, 1.0f);
-                    playedDeathSound = true;
-                }
-                if (IsKeyPressed(KEY_R)) {
-                    playerMaxHp = 100;
-                    playerHp = playerMaxHp;
-                    playerPos = {screenW * 0.5f, screenH * 0.5f};
-                    comboStep = 0;
-                    isDashStrike = false;
-                    attackTimer = 0.0f;
-                    attackMaxTimer = 0.15f;
-                    dashStrikeFollowupTimer = 0.0f;
-                    isDashing = false;
-                    afterimageSpawnTimer = 0.0f;
-                    hitStopTimer = 0.0f;
-                    choosingUpgrade = false;
-                    choosingSuperUpgrade = false;
-                    playedDeathSound = false;
-                    droneOrbitAngle = 0.0f;
-                    droneFireTimer = 0.0f;
-                    build.Reset();
-                    countersLanded = 0;
-                    wave = 1;
-                    score = 0;
-                    popups.clear();
-                    afterimages.clear();
-                    sparks.clear();
-                    pickups.clear();
-                    enemyProjectiles.clear();
-                    fireRings.clear();
-                    droneBolts.clear();
-                    SpawnWave(enemies, wave, screenW, screenH, audio);
-                }
+            if (hitStopTimer > 0.0f) {
+                hitStopTimer -= dt;
+                if (hitStopTimer < 0.0f) hitStopTimer = 0.0f;
             } else {
-                Vector2 moveInput = {0.0f, 0.0f};
-                if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)) moveInput.y -= 1.0f;
-                if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN)) moveInput.y += 1.0f;
-                if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT)) moveInput.x -= 1.0f;
-                if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) moveInput.x += 1.0f;
+                float moveSpeed = baseMoveSpeed * (1.0f + 0.12f * build.Get(PowerUpId::BLADE_TEMPO));
+                float dashCdMax = baseDashCooldownMax * powf(0.86f, (float)build.Get(PowerUpId::TEMPEST_DASH));
+                int laserAxeStacks = build.GetSuper(SuperUpgradeId::LASER_AXE);
+                int infernoStacks = build.GetSuper(SuperUpgradeId::INFERNO_THRUSTER);
+                int droneStacks = build.GetSuper(SuperUpgradeId::DEFENSE_DRONE);
 
-                if (Vector2LengthSqr(moveInput) > 0.001f) {
+                Vector2 moveInput = {0.0f, 0.0f};
+                if (IsKeyDown(KEY_W)) moveInput.y -= 1.0f;
+                if (IsKeyDown(KEY_S)) moveInput.y += 1.0f;
+                if (IsKeyDown(KEY_A)) moveInput.x -= 1.0f;
+                if (IsKeyDown(KEY_D)) moveInput.x += 1.0f;
+                bool hasMoveInput = (Vector2LengthSqr(moveInput) > 0.0001f);
+                if (hasMoveInput) {
                     moveInput = Vector2Normalize(moveInput);
-                    if (!isDashing && comboStep == 0 && !isDashStrike) {
-                        aimDir = moveInput;
-                    }
+                }
+
+                Vector2 arrowAim = {0.0f, 0.0f};
+                if (IsKeyDown(KEY_UP))    arrowAim.y -= 1.0f;
+                if (IsKeyDown(KEY_DOWN))  arrowAim.y += 1.0f;
+                if (IsKeyDown(KEY_LEFT))  arrowAim.x -= 1.0f;
+                if (IsKeyDown(KEY_RIGHT)) arrowAim.x += 1.0f;
+                bool hasArrowAim = (Vector2LengthSqr(arrowAim) > 0.0001f);
+                if (hasArrowAim) {
+                    arrowAim = Vector2Normalize(arrowAim);
                 }
 
                 Vector2 mousePos = GetMousePosition();
-                Vector2 toMouse = Vector2Subtract(mousePos, playerPos);
-                if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && Vector2LengthSqr(toMouse) > 1.0f) {
-                    aimDir = Vector2Normalize(toMouse);
-                }
+                bool mouseMoved = Vector2DistanceSqr(mousePos, lastMousePos) > 2.0f;
+                lastMousePos = mousePos;
 
-                int axeRanks = build.GetSuper(SuperUpgradeId::LASER_AXE);
-                int infernoRanks = build.GetSuper(SuperUpgradeId::INFERNO_THRUSTER);
-
-                if ((IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_LEFT_SHIFT)) && !isDashing && dashCooldown <= 0.0f) {
-                    isDashing = true;
-                    isDashStrike = false;
-                    comboStep = 0;
-                    attackTimer = 0.0f;
-                    dashTimer = dashDuration;
-                    dashCooldown = dashCooldownMax;
-                    afterimageSpawnTimer = 0.0f;
-                    dashDir = (Vector2LengthSqr(moveInput) > 0.001f) ? moveInput : aimDir;
-                    aimDir = dashDir;
-                    for (Enemy& e : enemies) e.hitThisSwing = false;
-                    SpawnGhost(afterimages, playerPos, aimDir, playerRadius);
-                    audio.Play(audio.dashWhoosh, 1.05f);
-
-                    if (infernoRanks > 0) {
-                        audio.Play(audio.fireRing, 1.0f);
-                        FireRingZone ring;
-                        ring.pos = playerPos;
-                        ring.radius = 76.0f + (infernoRanks - 1) * 14.0f;
-                        ring.tickDamage = 10 + (infernoRanks - 1) * 6 + wave;
-                        ring.tickTimer = 0.0f;
-                        ring.tickInterval = 0.25f;
-                        ring.timer = 0.0f;
-                        ring.maxTimer = 1.90f;
-                        fireRings.push_back(ring);
+                if (hasArrowAim) {
+                    aimDir = arrowAim;
+                } else if (hasMoveInput) {
+                    aimDir = moveInput;
+                } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) || mouseMoved) {
+                    Vector2 toMouse = Vector2Subtract(mousePos, playerPos);
+                    if (Vector2LengthSqr(toMouse) > 4.0f) {
+                        aimDir = Vector2Normalize(toMouse);
                     }
                 }
 
-                if (IsKeyPressed(KEY_J) || IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
-                    inputBufferTimer = inputBufferWindow;
+                if (dashCooldown > 0.0f) dashCooldown -= dt;
+                if (dashStrikeFollowupTimer > 0.0f) dashStrikeFollowupTimer -= dt;
+                if (comboResetTimer > 0.0f) {
+                    comboResetTimer -= dt;
+                    if (comboResetTimer <= 0.0f) comboStep = 0;
                 }
+                if (inputBufferTimer > 0.0f) inputBufferTimer -= dt;
+                if (attackCooldown > 0.0f) attackCooldown -= dt;
 
-                if (inputBufferTimer > 0.0f && comboStep == 0 && !isDashStrike && (isDashing || dashStrikeFollowupTimer > 0.0f)) {
-                    isDashing = false;
-                    dashStrikeFollowupTimer = 0.0f;
-                    isDashStrike = true;
-                    attackMaxTimer = 0.18f;
-                    attackTimer = attackMaxTimer;
-                    comboResetTimer = 0.55f;
-                    inputBufferTimer = 0.0f;
-                    playerPos = Vector2Add(playerPos, Vector2Scale(aimDir, 32.0f));
-                    SpawnGhost(afterimages, playerPos, aimDir, playerRadius);
-                    for (Enemy& e : enemies) e.hitThisSwing = false;
-                    audio.Play((axeRanks > 0) ? audio.axeSwing : audio.swing, 1.15f);
-                } else if (inputBufferTimer > 0.0f && comboStep == 0 && !isDashing && !isDashStrike) {
-                    int nextStep = (comboResetTimer > 0.0f) ? (comboStep + 1) : 1;
-                    if (nextStep > 3) nextStep = 1;
-                    comboStep = nextStep;
-                    attackMaxTimer = (comboStep == 3) ? 0.22f : 0.15f;
-                    attackTimer = attackMaxTimer;
-                    comboResetTimer = 0.55f;
-                    inputBufferTimer = 0.0f;
+                if (IsKeyPressed(KEY_LEFT_SHIFT) && dashCooldown <= 0.0f && !isDashing) {
+                    isDashing = true;
+                    dashTimer = dashDuration;
+                    dashCooldown = dashCdMax;
+                    dashStrikeFollowupTimer = 0.28f;
+                    afterimageSpawnTimer = 0.0f;
+                    dashDir = hasMoveInput ? moveInput : aimDir;
+                    audio.Play(audio.dashWhoosh, 1.0f + 0.05f * (float)build.Get(PowerUpId::TEMPEST_DASH));
+                    SpawnGhost(afterimages, playerPos, dashDir, playerRadius);
 
-                    playerPos = Vector2Add(playerPos, Vector2Scale(aimDir, (comboStep == 3) ? 24.0f : 12.0f));
-                    for (Enemy& e : enemies) e.hitThisSwing = false;
-                    float pitch = (comboStep == 1) ? 0.96f : ((comboStep == 2) ? 1.06f : 0.86f);
-                    audio.Play((axeRanks > 0) ? audio.axeSwing : audio.swing, pitch);
+                    if (infernoStacks > 0) {
+                        audio.Play(audio.fireRing, 1.0f);
+                        FireRingZone zone;
+                        zone.pos = playerPos;
+                        zone.radius = 78.0f + (infernoStacks - 1) * 14.0f;
+                        zone.tickDamage = 9 + (infernoStacks - 1) * 5;
+                        zone.maxTimer = 1.85f + (infernoStacks - 1) * 0.35f;
+                        fireRings.push_back(zone);
+                    }
                 }
 
                 if (isDashing) {
-                    playerPos = Vector2Add(playerPos, Vector2Scale(dashDir, dashSpeed * dt));
                     dashTimer -= dt;
                     afterimageSpawnTimer -= dt;
                     if (afterimageSpawnTimer <= 0.0f) {
-                        SpawnGhost(afterimages, playerPos, aimDir, playerRadius);
                         afterimageSpawnTimer = afterimageSpawnInterval;
+                        SpawnGhost(afterimages, playerPos, dashDir, playerRadius);
                     }
+                    playerPos = Vector2Add(playerPos, Vector2Scale(dashDir, dashSpeed * dt));
+                    playerPos = ClampToScreen(playerPos, playerRadius, screenW, screenH);
                     if (dashTimer <= 0.0f) {
                         isDashing = false;
-                        dashStrikeFollowupTimer = 0.18f;
-                        if (infernoRanks > 0) {
-                            FireRingZone endRing;
-                            endRing.pos = playerPos;
-                            endRing.radius = 82.0f + (infernoRanks - 1) * 14.0f;
-                            endRing.tickDamage = 11 + (infernoRanks - 1) * 6 + wave;
-                            endRing.tickTimer = 0.0f;
-                            endRing.tickInterval = 0.25f;
-                            endRing.timer = 0.0f;
-                            endRing.maxTimer = 1.90f;
-                            fireRings.push_back(endRing);
-                        }
+                        dashTimer = 0.0f;
                     }
                 } else {
-                    float speedMult = (comboStep > 0 || isDashStrike) ? 0.45f : 1.0f;
-                    playerPos = Vector2Add(playerPos, Vector2Scale(moveInput, moveSpeed * speedMult * dt));
+                    playerPos = Vector2Add(playerPos, Vector2Scale(moveInput, moveSpeed * dt));
+                    playerPos = ClampToScreen(playerPos, playerRadius, screenW, screenH);
                 }
-                playerPos = ClampToScreen(playerPos, playerRadius, screenW, screenH);
 
-                for (size_t i = 0; i < fireRings.size(); ) {
-                    fireRings[i].timer += dt;
-                    fireRings[i].tickTimer -= dt;
+                if (IsKeyPressed(KEY_SPACE) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                    inputBufferTimer = inputBufferWindow;
+                }
 
-                    if (fireRings[i].tickTimer <= 0.0f) {
-                        fireRings[i].tickTimer = fireRings[i].tickInterval;
-                        for (Enemy& e : enemies) {
-                            if (e.hp > 0 && CheckCollisionCircles(fireRings[i].pos, fireRings[i].radius, e.pos, e.radius)) {
-                                e.hp -= fireRings[i].tickDamage;
-                                e.hitFlashTimer = 0.06f;
-                                SpawnHitSparks(sparks, e.pos, {0.0f, -1.0f}, 1, false);
-                                DamagePopup burnPop;
-                                burnPop.pos = {e.pos.x, e.pos.y - e.radius - 12.0f};
-                                burnPop.amount = fireRings[i].tickDamage;
-                                burnPop.timer = 0.0f;
-                                burnPop.maxTimer = 0.55f;
-                                burnPop.isFinisher = false;
-                                burnPop.isCounter = false;
-                                popups.push_back(burnPop);
-                            }
-                        }
-                    }
+                if (inputBufferTimer > 0.0f && attackTimer <= 0.0f && attackCooldown <= 0.0f && !isDashing) {
+                    inputBufferTimer = 0.0f;
+                    attackTimer = attackMaxTimer;
+                    attackCooldown = 0.14f;
+                    comboResetTimer = 0.72f;
 
-                    if (fireRings[i].timer >= fireRings[i].maxTimer) {
-                        fireRings.erase(fireRings.begin() + i);
+                    if (dashStrikeFollowupTimer > 0.0f) {
+                        isDashStrike = true;
+                        dashStrikeFollowupTimer = 0.0f;
                     } else {
-                        ++i;
-                    }
-                }
-
-                int droneRanks = build.GetSuper(SuperUpgradeId::DEFENSE_DRONE);
-                droneOrbitAngle += 2.6f * dt;
-                if (droneRanks > 0) {
-                    droneFireTimer -= dt;
-                    float fireInterval = fmaxf(0.24f, 0.52f - (droneRanks - 1) * 0.10f);
-                    if (droneFireTimer <= 0.0f) {
-                        bool firedAny = false;
-                        int activeDrones = (droneRanks < 3) ? droneRanks : 3;
-                        for (int d = 0; d < activeDrones; ++d) {
-                            float a = droneOrbitAngle + (d * (2.0f * PI / (float)activeDrones));
-                            Vector2 dPos = {
-                                playerPos.x + cosf(a) * 44.0f,
-                                playerPos.y + sinf(a) * 44.0f
-                            };
-
-                            const Enemy* closest = nullptr;
-                            float bestDistSq = 1e18f;
-                            for (const Enemy& e : enemies) {
-                                if (e.hp > 0) {
-                                    float distSq = Vector2LengthSqr(Vector2Subtract(e.pos, dPos));
-                                    if (distSq < bestDistSq) {
-                                        bestDistSq = distSq;
-                                        closest = &e;
-                                    }
-                                }
-                            }
-
-                            if (closest != nullptr) {
-                                Vector2 shotDir = Vector2Normalize(Vector2Subtract(closest->pos, dPos));
-                                if (Vector2LengthSqr(shotDir) > 0.001f) {
-                                    DroneBolt bolt;
-                                    bolt.pos = dPos;
-                                    bolt.vel = Vector2Scale(shotDir, 560.0f);
-                                    bolt.damage = 16 + (droneRanks - 1) * 7 + (wave - 1) * 2;
-                                    droneBolts.push_back(bolt);
-                                    firedAny = true;
-                                }
-                            }
-                        }
-                        if (firedAny) {
-                            audio.Play(audio.droneBolt, 0.96f + (float)GetRandomValue(0, 16) / 100.0f);
-                        }
-                        droneFireTimer = fireInterval;
-                    }
-                }
-
-                for (size_t i = 0; i < droneBolts.size(); ) {
-                    droneBolts[i].pos = Vector2Add(droneBolts[i].pos, Vector2Scale(droneBolts[i].vel, dt));
-                    droneBolts[i].life -= dt;
-                    bool hitEnemy = false;
-
-                    for (Enemy& e : enemies) {
-                        if (e.hp > 0 && CheckCollisionCircles(droneBolts[i].pos, droneBolts[i].radius, e.pos, e.radius)) {
-                            e.hp -= droneBolts[i].damage;
-                            e.hitFlashTimer = 0.065f;
-                            hitEnemy = true;
-                            Vector2 bDir = Vector2Normalize(droneBolts[i].vel);
-                            SpawnHitSparks(sparks, droneBolts[i].pos, bDir, 1, false);
-
-                            DamagePopup dPop;
-                            dPop.pos = {e.pos.x, e.pos.y - e.radius - 10.0f};
-                            dPop.amount = droneBolts[i].damage;
-                            dPop.timer = 0.0f;
-                            dPop.maxTimer = 0.55f;
-                            dPop.isFinisher = false;
-                            dPop.isCounter = false;
-                            popups.push_back(dPop);
-                            break;
-                        }
+                        isDashStrike = false;
+                        comboStep = (comboStep % 3) + 1;
                     }
 
-                    if (hitEnemy || droneBolts[i].life <= 0.0f ||
-                        droneBolts[i].pos.x < -20 || droneBolts[i].pos.x > screenW + 20 ||
-                        droneBolts[i].pos.y < -20 || droneBolts[i].pos.y > screenH + 20) {
-                        droneBolts.erase(droneBolts.begin() + i);
+                    if (laserAxeStacks > 0) {
+                        audio.Play(audio.axeSwing, isDashStrike ? 1.12f : (0.94f + 0.05f * comboStep));
                     } else {
-                        ++i;
+                        audio.Play(audio.swing, isDashStrike ? 1.18f : (0.96f + 0.06f * comboStep));
+                    }
+
+                    if (isDashStrike) {
+                        playerPos = Vector2Add(playerPos, Vector2Scale(aimDir, 34.0f));
+                        playerPos = ClampToScreen(playerPos, playerRadius, screenW, screenH);
+                    } else if (comboStep == 3) {
+                        playerPos = Vector2Add(playerPos, Vector2Scale(aimDir, 16.0f));
+                        playerPos = ClampToScreen(playerPos, playerRadius, screenW, screenH);
+                    }
+
+                    for (int i = 0; i < (int)enemies.size(); ++i) {
+                        enemies[i].hitThisSwing = false;
                     }
                 }
 
-                for (size_t i = 0; i < pickups.size(); ) {
-                    pickups[i].timer += dt;
-                    bool expired = (pickups[i].timer >= pickups[i].maxTimer);
-                    bool collected = false;
-
-                    if (!expired && CheckCollisionCircles(playerPos, playerRadius + 6.0f, pickups[i].pos, pickups[i].radius)) {
-                        if (playerHp < playerMaxHp) {
-                            int actualHeal = pickups[i].healAmount;
-                            if (playerHp + actualHeal > playerMaxHp) {
-                                actualHeal = playerMaxHp - playerHp;
-                            }
-                            playerHp += actualHeal;
-                            collected = true;
-                            audio.Play(audio.healPickup, 1.05f);
-
-                            DamagePopup hpPop;
-                            hpPop.pos = {playerPos.x, playerPos.y - playerRadius - 12.0f};
-                            hpPop.amount = actualHeal;
-                            hpPop.timer = 0.0f;
-                            hpPop.maxTimer = 0.75f;
-                            hpPop.isFinisher = false;
-                            hpPop.isCounter = false;
-                            hpPop.isHeal = true;
-                            popups.push_back(hpPop);
-                        }
+                if (attackTimer > 0.0f) {
+                    float slashReach = isDashStrike ? 98.0f : ((comboStep == 3) ? 92.0f : 78.0f);
+                    float minCosAngle = isDashStrike ? 0.18f : ((comboStep == 3) ? -0.15f : 0.05f);
+                    if (laserAxeStacks > 0) {
+                        slashReach += 22.0f + (laserAxeStacks - 1) * 8.0f;
+                        minCosAngle -= 0.22f;
                     }
 
-                    if (expired || collected) {
-                        pickups.erase(pickups.begin() + i);
-                    } else {
-                        ++i;
-                    }
-                }
+                    for (int i = 0; i < (int)enemies.size(); ++i) {
+                        Enemy& e = enemies[i];
+                        if (e.hp <= 0 || e.hitThisSwing) continue;
 
-                if (comboStep > 0 || isDashStrike) {
-                    float reach = (isDashStrike ? 92.0f : ((comboStep == 3) ? 80.0f : 64.0f)) + axeRanks * 14.0f;
-                    float hitRadius = (isDashStrike ? 42.0f : ((comboStep == 3) ? 48.0f : 35.0f)) + axeRanks * 11.0f;
-                    Vector2 slashCenter = Vector2Add(playerPos, Vector2Scale(aimDir, reach * 0.65f));
-
-                    int tempoBonus = build.Get(PowerUpId::BLADE_TEMPO) * 6;
-                    int dashStrikeBonus = build.Get(PowerUpId::TEMPEST_DASH) * 12;
-                    int axeDmgBonus = axeRanks * 14;
-                    float finisherMult = 1.0f + 0.25f * (float)build.Get(PowerUpId::HEAVY_IMPACT);
-
-                    int baseDmg = isDashStrike ? (24 + dashStrikeBonus + tempoBonus + axeDmgBonus)
-                                  : ((comboStep == 1) ? (15 + tempoBonus + axeDmgBonus)
-                                  : ((comboStep == 2) ? (20 + tempoBonus + axeDmgBonus)
-                                  : (int)roundf((34 + tempoBonus + axeDmgBonus) * finisherMult)));
-
-                    float knockback = (isDashStrike ? 310.0f
-                                     : ((comboStep == 3) ? (380.0f * (1.0f + 0.20f * build.Get(PowerUpId::HEAVY_IMPACT)))
-                                     : 150.0f)) * (1.0f + 0.15f * axeRanks);
-                    float staggerDur = isDashStrike ? 0.24f : ((comboStep == 3) ? 0.28f : 0.14f);
-                    bool landedHitThisFrame = false;
-                    bool brokeWindupThisFrame = false;
-
-                    for (Enemy& e : enemies) {
-                        if (e.hp > 0 && !e.hitThisSwing) {
-                            if (CheckCollisionCircles(slashCenter, hitRadius, e.pos, e.radius)) {
+                        Vector2 toEnemy = Vector2Subtract(e.pos, playerPos);
+                        float dist = Vector2Length(toEnemy);
+                        if (dist <= slashReach + e.radius) {
+                            Vector2 dirToEnemy = (dist > 0.0001f) ? Vector2Scale(toEnemy, 1.0f / dist) : aimDir;
+                            if (Vector2DotProduct(aimDir, dirToEnemy) >= minCosAngle) {
                                 e.hitThisSwing = true;
-                                landedHitThisFrame = true;
-                                bool brokeWindup = (e.state == EnemyState::WINDUP);
-                                bool isFinisherHit = (comboStep == 3) || isDashStrike;
-                                if (brokeWindup) brokeWindupThisFrame = true;
 
-                                int dmg = baseDmg + (wave - 1) * 2;
-                                float usedKnockback = knockback;
-                                float usedStagger = staggerDur;
+                                bool brokeWindup = (e.state == EnemyState::WINDUP && e.type != EnemyType::COMMANDER);
+                                bool isFinisher = (!isDashStrike && comboStep == 3);
+                                int baseDmg = 18 + 6 * build.Get(PowerUpId::BLADE_TEMPO) + 14 * laserAxeStacks;
+                                int dmg = baseDmg;
+                                if (isDashStrike) {
+                                    dmg = (int)(baseDmg * 1.25f) + 12 * build.Get(PowerUpId::TEMPEST_DASH);
+                                } else if (comboStep == 2) {
+                                    dmg = (int)(baseDmg * 1.15f);
+                                } else if (isFinisher) {
+                                    float finMult = 1.55f * (1.0f + 0.25f * build.Get(PowerUpId::HEAVY_IMPACT));
+                                    dmg = (int)(baseDmg * finMult);
+                                }
 
                                 if (brokeWindup) {
-                                    float counterMult = 1.45f + 0.22f * (float)build.Get(PowerUpId::COUNTER_SURGE);
-                                    dmg = (int)roundf(dmg * counterMult);
-                                    usedKnockback += 110.0f;
-                                    usedStagger += 0.12f;
+                                    float counterMult = 1.45f * (1.0f + 0.22f * build.Get(PowerUpId::COUNTER_SURGE));
+                                    dmg = (int)(dmg * counterMult);
                                     countersLanded++;
 
-                                    int counterHeal = build.Get(PowerUpId::COUNTER_SURGE) * 4;
-                                    if (counterHeal > 0 && playerHp < playerMaxHp) {
-                                        int healed = (int)fminf((float)(playerMaxHp - playerHp), (float)counterHeal);
-                                        playerHp += healed;
+                                    int counterHeal = 4 * build.Get(PowerUpId::COUNTER_SURGE) + build.Get(PowerUpId::SPARK_VAMPIRISM);
+                                    if (counterHeal > 0) {
+                                        playerHp = (int)fminf((float)playerMaxHp, (float)(playerHp + counterHeal));
+                                        addPopup({playerPos.x, playerPos.y - 24.0f}, counterHeal, false, false, true);
                                     }
-
-                                    int scoreGain = (int)roundf((50 * wave) * (1.0f + 0.10f * build.Get(PowerUpId::SPARK_VAMPIRISM)));
-                                    score += scoreGain;
+                                } else if (isFinisher) {
+                                    int finHeal = build.Get(PowerUpId::SPARK_VAMPIRISM);
+                                    if (finHeal > 0) {
+                                        playerHp = (int)fminf((float)playerMaxHp, (float)(playerHp + finHeal));
+                                        addPopup({playerPos.x, playerPos.y - 24.0f}, finHeal, false, false, true);
+                                    }
                                 }
 
-                                if ((brokeWindup || isFinisherHit) && build.Get(PowerUpId::SPARK_VAMPIRISM) > 0 && playerHp < playerMaxHp) {
-                                    int vampHeal = build.Get(PowerUpId::SPARK_VAMPIRISM);
-                                    int healed = (int)fminf((float)(playerMaxHp - playerHp), (float)vampHeal);
-                                    playerHp += healed;
-                                }
+                                float kbMult = 1.0f + 0.22f * build.Get(PowerUpId::HEAVY_IMPACT);
+                                float knockback = (isFinisher ? 340.0f : (isDashStrike ? 270.0f : 185.0f)) * kbMult;
+                                float staggerDur = brokeWindup ? 0.52f : (isFinisher ? 0.34f : 0.20f);
+                                ApplyHitToEnemy(e, dmg, dirToEnemy, knockback, staggerDur, brokeWindup);
 
-                                Vector2 kbDir = Vector2Normalize(Vector2Subtract(e.pos, playerPos));
-                                if (Vector2LengthSqr(kbDir) < 0.001f) kbDir = aimDir;
+                                Vector2 sparkPos = Vector2Lerp(playerPos, e.pos, 0.65f);
+                                SpawnHitSparks(sparks, sparkPos, dirToEnemy, isDashStrike ? 2 : comboStep, brokeWindup);
 
-                                Vector2 impactPt = Vector2Lerp(e.pos, playerPos, e.radius / (e.radius + playerRadius + 4.0f));
-                                SpawnHitSparks(sparks, impactPt, kbDir, isDashStrike ? 2 : comboStep, brokeWindup);
-
-                                ApplyHitToEnemy(e, dmg, kbDir, usedKnockback, usedStagger, brokeWindup);
-
-                                DamagePopup p;
-                                p.pos = {e.pos.x, e.pos.y - e.radius - 10.0f};
-                                p.amount = dmg;
-                                p.timer = 0.0f;
-                                p.maxTimer = brokeWindup ? 0.85f : 0.65f;
-                                p.isFinisher = isFinisherHit;
-                                p.isCounter = brokeWindup;
-                                popups.push_back(p);
-
-                                float shakeT = (comboStep == 3 || e.type == EnemyType::COMMANDER) ? 0.16f : 0.08f;
-                                float shakeM = (e.type == EnemyType::COMMANDER) ? 8.0f : ((comboStep == 3) ? 7.0f : 3.5f);
                                 if (brokeWindup) {
-                                    shakeT = fmaxf(shakeT, 0.16f);
-                                    shakeM = fmaxf(shakeM, 8.0f);
+                                    audio.Play(audio.counterChime, 1.05f);
+                                    hitStopTimer = 0.065f;
+                                    screenShakeTimer = 0.16f;
+                                    screenShakeMag = 7.5f;
+                                } else if (isFinisher || laserAxeStacks > 0) {
+                                    audio.Play(audio.hitHeavy, isFinisher ? 0.95f : 1.05f);
+                                    hitStopTimer = isFinisher ? 0.045f : 0.025f;
+                                    screenShakeTimer = isFinisher ? 0.12f : 0.07f;
+                                    screenShakeMag = isFinisher ? 5.5f : 3.2f;
+                                } else {
+                                    audio.Play(audio.hitLight, 0.98f + 0.04f * comboStep);
+                                    hitStopTimer = 0.016f;
+                                    screenShakeTimer = 0.04f;
+                                    screenShakeMag = 2.0f;
                                 }
-                                screenShakeTimer = shakeT;
-                                screenShakeMag = shakeM;
+
+                                addPopup({e.pos.x, e.pos.y - e.radius - 6.0f}, dmg, isFinisher, brokeWindup, false);
                             }
-                        }
-                    }
-
-                    if (landedHitThisFrame) {
-                        if (brokeWindupThisFrame) {
-                            audio.Play(audio.counterChime, 1.04f);
-                        } else if (comboStep == 3 || isDashStrike) {
-                            audio.Play(audio.hitHeavy, 0.98f);
-                        } else {
-                            audio.Play(audio.hitLight, 0.95f + (float)GetRandomValue(0, 14) / 100.0f);
-                        }
-
-                        float stopDuration = (comboStep == 3) ? 0.065f : 0.032f;
-                        if (brokeWindupThisFrame) {
-                            stopDuration = fmaxf(stopDuration, 0.070f);
-                        }
-                        if (stopDuration > hitStopTimer) {
-                            hitStopTimer = stopDuration;
                         }
                     }
 
                     attackTimer -= dt;
                     if (attackTimer <= 0.0f) {
-                        if (isDashStrike) {
-                            isDashStrike = false;
-                            for (Enemy& e : enemies) e.hitThisSwing = false;
-                            if (inputBufferTimer > 0.0f) {
-                                comboStep = 2;
-                                attackMaxTimer = 0.15f;
-                                attackTimer = attackMaxTimer;
-                                comboResetTimer = 0.55f;
-                                inputBufferTimer = 0.0f;
-                                playerPos = Vector2Add(playerPos, Vector2Scale(aimDir, 12.0f));
-                                audio.Play((axeRanks > 0) ? audio.axeSwing : audio.swing, 1.06f);
+                        attackTimer = 0.0f;
+                        isDashStrike = false;
+                    }
+                }
+
+                if (droneStacks > 0) {
+                    droneOrbitAngle += 3.2f * dt;
+                    droneFireTimer -= dt;
+                    if (droneFireTimer <= 0.0f) {
+                        int nearestIdx = -1;
+                        float bestDistSq = 420.0f * 420.0f;
+                        for (int i = 0; i < (int)enemies.size(); ++i) {
+                            if (enemies[i].hp <= 0) continue;
+                            float dSq = Vector2DistanceSqr(playerPos, enemies[i].pos);
+                            if (dSq < bestDistSq) {
+                                bestDistSq = dSq;
+                                nearestIdx = i;
                             }
-                        } else if (inputBufferTimer > 0.0f) {
-                            comboStep = (comboStep % 3) + 1;
-                            attackMaxTimer = (comboStep == 3) ? 0.22f : 0.15f;
-                            attackTimer = attackMaxTimer;
-                            comboResetTimer = 0.55f;
-                            inputBufferTimer = 0.0f;
-                            playerPos = Vector2Add(playerPos, Vector2Scale(aimDir, (comboStep == 3) ? 24.0f : 12.0f));
-                            for (Enemy& e : enemies) e.hitThisSwing = false;
-                            float pitch = (comboStep == 1) ? 0.96f : ((comboStep == 2) ? 1.06f : 0.86f);
-                            audio.Play((axeRanks > 0) ? audio.axeSwing : audio.swing, pitch);
+                        }
+
+                        if (nearestIdx >= 0) {
+                            Vector2 dronePos = {
+                                playerPos.x + cosf(droneOrbitAngle) * 34.0f,
+                                playerPos.y + sinf(droneOrbitAngle) * 34.0f
+                            };
+                            Vector2 toTarget = Vector2Subtract(enemies[nearestIdx].pos, dronePos);
+                            float len = Vector2Length(toTarget);
+                            if (len > 0.001f) {
+                                DroneBolt bolt;
+                                bolt.pos = dronePos;
+                                bolt.vel = Vector2Scale(toTarget, 540.0f / len);
+                                bolt.damage = 16 + (droneStacks - 1) * 8;
+                                droneBolts.push_back(bolt);
+                                audio.Play(audio.droneBolt, 1.0f + 0.05f * droneStacks);
+                                droneFireTimer = fmaxf(0.24f, 0.48f - 0.06f * (droneStacks - 1));
+                            }
                         } else {
-                            comboStep = 0;
-                            for (Enemy& e : enemies) e.hitThisSwing = false;
+                            droneFireTimer = 0.12f;
                         }
                     }
                 }
 
-                for (size_t i = 0; i < enemyProjectiles.size(); ) {
-                    enemyProjectiles[i].pos = Vector2Add(enemyProjectiles[i].pos, Vector2Scale(enemyProjectiles[i].vel, dt));
-                    enemyProjectiles[i].life -= dt;
-                    bool hitPlayer = false;
+                for (int i = 0; i < (int)droneBolts.size(); ++i) {
+                    DroneBolt& b = droneBolts[i];
+                    b.life -= dt;
+                    b.pos = Vector2Add(b.pos, Vector2Scale(b.vel, dt));
 
-                    if (!isDashing &&
-                        CheckCollisionCircles(enemyProjectiles[i].pos, enemyProjectiles[i].radius, playerPos, playerRadius)) {
-                        playerHp -= enemyProjectiles[i].damage;
-                        if (playerHp < 0) playerHp = 0;
-                        hitPlayer = true;
-                        screenShakeTimer = 0.15f;
-                        screenShakeMag = 6.0f;
-                        audio.Play(audio.hitLight, 0.78f);
-                        SpawnHitSparks(sparks, playerPos, Vector2Normalize(enemyProjectiles[i].vel), 1, false);
-                    }
-
-                    if (hitPlayer || enemyProjectiles[i].life <= 0.0f ||
-                        enemyProjectiles[i].pos.x < -24 || enemyProjectiles[i].pos.x > screenW + 24 ||
-                        enemyProjectiles[i].pos.y < -24 || enemyProjectiles[i].pos.y > screenH + 24) {
-                        enemyProjectiles.erase(enemyProjectiles.begin() + i);
-                    } else {
-                        ++i;
+                    for (int j = 0; j < (int)enemies.size(); ++j) {
+                        Enemy& e = enemies[j];
+                        if (e.hp <= 0) continue;
+                        float hitR = b.radius + e.radius;
+                        if (Vector2DistanceSqr(b.pos, e.pos) <= hitR * hitR) {
+                            Vector2 dir = (Vector2LengthSqr(b.vel) > 0.001f) ? Vector2Normalize(b.vel) : aimDir;
+                            ApplyHitToEnemy(e, b.damage, dir, 95.0f, 0.10f, false);
+                            addPopup({e.pos.x, e.pos.y - e.radius - 6.0f}, b.damage, false, false, false);
+                            SpawnHitSparks(sparks, b.pos, dir, 1, false);
+                            b.life = 0.0f;
+                            break;
+                        }
                     }
                 }
+                droneBolts.erase(std::remove_if(droneBolts.begin(), droneBolts.end(),
+                                               [&](const DroneBolt& b) {
+                                                   return b.life <= 0.0f || b.pos.x < -20 || b.pos.x > screenW + 20 ||
+                                                          b.pos.y < -20 || b.pos.y > screenH + 20;
+                                               }),
+                               droneBolts.end());
 
-                activeAttackers = 0;
-                for (const Enemy& other : enemies) {
-                    if (other.hp > 0 && (other.state == EnemyState::WINDUP || other.state == EnemyState::ATTACK)) {
-                        activeAttackers++;
+                for (int i = 0; i < (int)fireRings.size(); ++i) {
+                    FireRingZone& zone = fireRings[i];
+                    zone.timer += dt;
+                    zone.tickTimer -= dt;
+                    if (zone.tickTimer <= 0.0f) {
+                        zone.tickTimer = zone.tickInterval;
+                        for (int j = 0; j < (int)enemies.size(); ++j) {
+                            Enemy& e = enemies[j];
+                            if (e.hp <= 0) continue;
+                            float rSum = zone.radius + e.radius;
+                            if (Vector2DistanceSqr(zone.pos, e.pos) <= rSum * rSum) {
+                                Vector2 away = Vector2Subtract(e.pos, zone.pos);
+                                float d = Vector2Length(away);
+                                Vector2 dir = (d > 0.001f) ? Vector2Scale(away, 1.0f / d) : aimDir;
+                                ApplyHitToEnemy(e, zone.tickDamage, dir, 75.0f, 0.08f, false);
+                                addPopup({e.pos.x, e.pos.y - e.radius - 4.0f}, zone.tickDamage, false, false, false);
+                            }
+                        }
                     }
                 }
+                fireRings.erase(std::remove_if(fireRings.begin(), fireRings.end(),
+                                             [](const FireRingZone& z) { return z.timer >= z.maxTimer; }),
+                               fireRings.end());
 
-                for (size_t i = 0; i < enemies.size(); ++i) {
+                for (int i = 0; i < (int)enemies.size(); ++i) {
                     Enemy& e = enemies[i];
                     if (e.hp <= 0) continue;
 
-                    if (e.hitFlashTimer > 0.0f) {
-                        e.hitFlashTimer -= dt;
-                    }
-                    if (e.attackCooldown > 0.0f) {
-                        e.attackCooldown -= dt;
-                    }
-
-                    Vector2 separation = {0.0f, 0.0f};
-                    for (size_t j = 0; j < enemies.size(); ++j) {
-                        if (i == j || enemies[j].hp <= 0) continue;
-                        Vector2 diff = Vector2Subtract(e.pos, enemies[j].pos);
-                        float d = Vector2Length(diff);
-                        float minSep = e.radius + enemies[j].radius + 24.0f;
-                        if (d > 0.001f && d < minSep) {
-                            float push = (minSep - d) / minSep;
-                            separation = Vector2Add(separation, Vector2Scale(Vector2Scale(diff, 1.0f / d), push * 175.0f));
-                        }
-                    }
+                    if (e.hitFlashTimer > 0.0f) e.hitFlashTimer -= dt;
+                    if (e.attackCooldown > 0.0f) e.attackCooldown -= dt;
 
                     Vector2 toPlayer = Vector2Subtract(playerPos, e.pos);
                     float dist = Vector2Length(toPlayer);
-                    Vector2 dir = (dist > 0.001f) ? Vector2Scale(toPlayer, 1.0f / dist) : Vector2{1.0f, 0.0f};
+                    Vector2 dirToPlayer = (dist > 0.0001f) ? Vector2Scale(toPlayer, 1.0f / dist) : Vector2{1.0f, 0.0f};
 
-                    switch (e.state) {
-                        case EnemyState::CHASE: {
-                            Vector2 moveDir = dir;
-                            float desiredRingDist = e.isRanged ? (e.triggerRange * 0.68f) : (e.triggerRange * 0.9f);
-
-                            if (e.isRanged) {
-                                if (dist < desiredRingDist * 0.65f) {
-                                    moveDir = Vector2Scale(dir, -0.75f);
-                                } else if (dist < desiredRingDist + 50.0f) {
-                                    Vector2 perp = {-dir.y * e.flankSign, dir.x * e.flankSign};
-                                    moveDir = Vector2Normalize(Vector2Add(Vector2Scale(perp, 0.88f), Vector2Scale(dir, 0.15f)));
-                                } else if (e.type == EnemyType::FLANKER) {
-                                    Vector2 perp = {-dir.y * e.flankSign, dir.x * e.flankSign};
-                                    moveDir = Vector2Normalize(Vector2Add(Vector2Scale(dir, 0.65f), Vector2Scale(perp, 0.75f)));
-                                }
-                            } else {
-                                if (activeAttackers >= maxSimultaneousAttackers && dist < desiredRingDist + 75.0f) {
-                                    Vector2 perp = {-dir.y * e.flankSign, dir.x * e.flankSign};
-                                    moveDir = Vector2Normalize(Vector2Add(Vector2Scale(perp, 0.9f), Vector2Scale(dir, 0.1f)));
-                                } else if (e.type == EnemyType::FLANKER && dist > desiredRingDist && dist < 280.0f) {
-                                    Vector2 perp = {-dir.y * e.flankSign, dir.x * e.flankSign};
-                                    moveDir = Vector2Normalize(Vector2Add(Vector2Scale(dir, 0.58f), Vector2Scale(perp, 0.82f)));
-                                }
-                            }
-
-                            e.pos = Vector2Add(e.pos, Vector2Scale(moveDir, e.speed * dt));
-                            e.pos = Vector2Add(e.pos, Vector2Scale(separation, dt));
-
-                            if (dist <= e.triggerRange && e.attackCooldown <= 0.0f && activeAttackers < maxSimultaneousAttackers) {
-                                e.state = EnemyState::WINDUP;
-                                e.stateTimer = e.windupDuration;
-                                e.attackDir = dir;
-                                e.hasDealtDamage = false;
-                                activeAttackers++;
-                            }
-                            break;
+                    if (e.state == EnemyState::CHASE) {
+                        e.attackDir = dirToPlayer;
+                        Vector2 moveDir = dirToPlayer;
+                        if (e.type == EnemyType::FLANKER) {
+                            Vector2 perp = {-dirToPlayer.y * e.flankSign, dirToPlayer.x * e.flankSign};
+                            float blend = (dist < 150.0f) ? 0.72f : 0.35f;
+                            moveDir = Vector2Normalize(Vector2Add(Vector2Scale(dirToPlayer, 1.0f - blend),
+                                                                  Vector2Scale(perp, blend)));
                         }
-                        case EnemyState::WINDUP: {
-                            e.stateTimer -= dt;
-                            if (e.isRanged) {
-                                if (dist > 0.001f) {
-                                    e.attackDir = Vector2Lerp(e.attackDir, dir, 6.0f * dt);
-                                    e.attackDir = Vector2Normalize(e.attackDir);
-                                }
-                                e.pos = Vector2Add(e.pos, Vector2Scale(separation, 0.25f * dt));
-                            } else {
-                                float pullBack = (e.type == EnemyType::COMMANDER) ? 12.0f
-                                               : ((e.type == EnemyType::BRUISER) ? 16.0f : 24.0f);
-                                e.pos = Vector2Subtract(e.pos, Vector2Scale(e.attackDir, pullBack * dt));
-                                e.pos = Vector2Add(e.pos, Vector2Scale(separation, 0.45f * dt));
-                            }
 
-                            if (e.stateTimer <= 0.0f) {
-                                e.state = EnemyState::ATTACK;
-                                e.stateTimer = e.attackDuration;
-                                e.hasDealtDamage = false;
-
-                                if (e.isRanged) {
-                                    EnemyProjectile proj;
-                                    proj.pos = Vector2Add(e.pos, Vector2Scale(e.attackDir, e.radius + 8.0f));
-                                    float boltSpeed = (e.type == EnemyType::BRUISER) ? 260.0f
-                                                    : ((e.type == EnemyType::FLANKER) ? 330.0f : 300.0f);
-                                    proj.vel = Vector2Scale(e.attackDir, boltSpeed);
-                                    proj.radius = (e.type == EnemyType::BRUISER) ? 9.0f : 6.5f;
-                                    proj.damage = (e.type == EnemyType::BRUISER) ? 16 : 11;
-                                    proj.color = (e.type == EnemyType::BRUISER) ? GOLD : MAGENTA;
-                                    proj.life = 3.2f;
-                                    enemyProjectiles.push_back(proj);
-                                    e.hasDealtDamage = true;
-                                    audio.Play(audio.droneBolt, 0.68f);
-                                }
-                            }
-                            break;
+                        e.vel = Vector2Add(e.vel, Vector2Scale(moveDir, e.speed * 7.5f * dt));
+                        float maxSpd = e.speed * 1.25f;
+                        if (Vector2Length(e.vel) > maxSpd) {
+                            e.vel = Vector2Scale(Vector2Normalize(e.vel), maxSpd);
                         }
-                        case EnemyState::ATTACK: {
-                            e.stateTimer -= dt;
+                        e.pos = Vector2Add(e.pos, Vector2Scale(e.vel, dt));
+                        e.vel = Vector2Scale(e.vel, powf(0.015f, dt));
+
+                        if (dist <= e.triggerRange && e.attackCooldown <= 0.0f) {
+                            e.state = EnemyState::WINDUP;
+                            e.stateTimer = e.windupDuration;
+                            e.attackDir = dirToPlayer;
+                            e.hasDealtDamage = false;
+                            e.vel = {0.0f, 0.0f};
+                        }
+                    } else if (e.state == EnemyState::WINDUP) {
+                        e.stateTimer -= dt;
+                        e.attackDir = dirToPlayer;
+                        e.vel = Vector2Scale(e.vel, powf(0.001f, dt));
+                        if (e.stateTimer <= 0.0f) {
+                            e.state = EnemyState::ATTACK;
+                            e.stateTimer = e.attackDuration;
+                            e.hasDealtDamage = false;
                             if (!e.isRanged) {
-                                e.pos = Vector2Add(e.pos, Vector2Scale(e.attackDir, e.lungeSpeed * dt));
-                                int enemyDmg = (e.type == EnemyType::COMMANDER) ? 26
-                                               : ((e.type == EnemyType::BRUISER) ? 18 : 10);
-                                float hitExpand = (e.type == EnemyType::COMMANDER) ? 16.0f
-                                                : ((e.type == EnemyType::BRUISER) ? 12.0f : 6.0f);
-
-                                if (!isDashing && !e.hasDealtDamage &&
-                                    CheckCollisionCircles(e.pos, e.radius + hitExpand, playerPos, playerRadius)) {
-                                    playerHp -= enemyDmg;
-                                    if (playerHp < 0) playerHp = 0;
-                                    e.hasDealtDamage = true;
-                                    screenShakeTimer = (e.type == EnemyType::COMMANDER) ? 0.26f
-                                                     : ((e.type == EnemyType::BRUISER) ? 0.22f : 0.14f);
-                                    screenShakeMag = (e.type == EnemyType::COMMANDER) ? 11.0f
-                                                   : ((e.type == EnemyType::BRUISER) ? 9.0f : 5.5f);
-                                    audio.Play(audio.hitHeavy, 0.80f);
-                                }
-                            }
-                            if (e.stateTimer <= 0.0f) {
-                                e.state = EnemyState::RECOVERY;
-                                e.stateTimer = e.recoveryDuration;
-                                e.attackCooldown = e.isRanged
-                                                 ? ((float)GetRandomValue(95, 155) / 100.0f)
-                                                 : ((float)GetRandomValue(55, 115) / 100.0f);
-                            }
-                            break;
-                        }
-                        case EnemyState::RECOVERY: {
-                            e.stateTimer -= dt;
-                            e.pos = Vector2Add(e.pos, Vector2Scale(separation, 0.6f * dt));
-                            if (e.stateTimer <= 0.0f) {
-                                e.state = EnemyState::CHASE;
-                            }
-                            break;
-                        }
-                        case EnemyState::STAGGER: {
-                            e.stateTimer -= dt;
-                            e.pos = Vector2Add(e.pos, Vector2Scale(e.vel, dt));
-                            e.pos = Vector2Add(e.pos, Vector2Scale(separation, 0.5f * dt));
-                            e.vel = Vector2Scale(e.vel, powf(0.001f, dt));
-                            if (e.stateTimer <= 0.0f) {
+                                e.vel = Vector2Scale(e.attackDir, e.lungeSpeed);
+                            } else {
                                 e.vel = {0.0f, 0.0f};
-                                e.state = EnemyState::CHASE;
                             }
-                            break;
+                        }
+                    } else if (e.state == EnemyState::ATTACK) {
+                        e.stateTimer -= dt;
+                        if (!e.isRanged) {
+                            e.pos = Vector2Add(e.pos, Vector2Scale(e.vel, dt));
+                        } else if (!e.hasDealtDamage) {
+                            e.hasDealtDamage = true;
+                            EnemyProjectile proj;
+                            proj.pos = Vector2Add(e.pos, Vector2Scale(e.attackDir, e.radius + 6.0f));
+                            float projSpeed = (e.type == EnemyType::BRUISER) ? 255.0f : 310.0f;
+                            proj.vel = Vector2Scale(e.attackDir, projSpeed);
+                            proj.radius = (e.type == EnemyType::BRUISER) ? 9.0f : 6.0f;
+                            proj.damage = (e.type == EnemyType::BRUISER) ? 16 : 11;
+                            proj.color = (e.type == EnemyType::BRUISER) ? GOLD : LIME;
+                            enemyProjectiles.push_back(proj);
+                        }
+
+                        if (!e.isRanged && !e.hasDealtDamage && !isDashing) {
+                            float hitRadius = playerRadius + e.radius + 6.0f;
+                            if (Vector2DistanceSqr(playerPos, e.pos) <= hitRadius * hitRadius) {
+                                e.hasDealtDamage = true;
+                                int dmg = (e.type == EnemyType::COMMANDER) ? 18
+                                        : ((e.type == EnemyType::BRUISER) ? 15 : 10);
+                                playerHp -= dmg;
+                                screenShakeTimer = 0.14f;
+                                screenShakeMag = 6.0f;
+                                addPopup({playerPos.x, playerPos.y - 24.0f}, dmg, false, false, false);
+                            }
+                        }
+
+                        if (e.stateTimer <= 0.0f) {
+                            e.state = EnemyState::RECOVERY;
+                            e.stateTimer = e.recoveryDuration;
+                            e.vel = {0.0f, 0.0f};
+                        }
+                    } else if (e.state == EnemyState::RECOVERY) {
+                        e.stateTimer -= dt;
+                        e.vel = Vector2Scale(e.vel, powf(0.005f, dt));
+                        if (e.stateTimer <= 0.0f) {
+                            e.state = EnemyState::CHASE;
+                            e.attackCooldown = (e.type == EnemyType::COMMANDER) ? 0.42f : 0.55f;
+                        }
+                    } else if (e.state == EnemyState::STAGGER) {
+                        e.stateTimer -= dt;
+                        e.pos = Vector2Add(e.pos, Vector2Scale(e.vel, dt));
+                        e.vel = Vector2Scale(e.vel, powf(0.003f, dt));
+                        if (e.stateTimer <= 0.0f) {
+                            e.state = EnemyState::CHASE;
                         }
                     }
 
                     e.pos = ClampToScreen(e.pos, e.radius, screenW, screenH);
                 }
 
-                int aliveCount = 0;
-                for (size_t i = 0; i < enemies.size(); ) {
-                    if (enemies[i].hp <= 0) {
-                        bool isCommander = (enemies[i].type == EnemyType::COMMANDER);
-                        int baseKillScore = isCommander ? 600
-                                          : ((enemies[i].type == EnemyType::BRUISER) ? 250 : 120);
-                        baseKillScore *= wave;
-                        score += (int)roundf(baseKillScore * (1.0f + 0.10f * build.Get(PowerUpId::SPARK_VAMPIRISM)));
-
-                        int waveBonus = (wave - 1) * 3;
-                        if (waveBonus > 15) waveBonus = 15;
-
-                        int hpRatioPct = (playerMaxHp > 0) ? ((playerHp * 100) / playerMaxHp) : 100;
-                        int lowHpBonus = (hpRatioPct < 35) ? 22 : ((hpRatioPct < 65) ? 14 : 0);
-                        int vitalityBonus = build.Get(PowerUpId::VITALITY_SURGE) * 6;
-
-                        int dropChance = 26 + waveBonus + lowHpBonus + vitalityBonus;
-                        if (dropChance > 78) dropChance = 78;
-
-                        if (isCommander || GetRandomValue(0, 99) < dropChance) {
-                            HealthPickup orb;
-                            orb.pos = ClampToScreen(enemies[i].pos, orb.radius, screenW, screenH);
-                            int baseHeal = 18 + (wave - 1) * 2;
-                            if (baseHeal > 28) baseHeal = 28;
-                            orb.healAmount = isCommander ? (baseHeal + 12)
-                                           : ((enemies[i].type == EnemyType::BRUISER) ? (baseHeal + 6) : baseHeal);
-                            pickups.push_back(orb);
+                for (int i = 0; i < (int)enemies.size(); ++i) {
+                    if (enemies[i].hp <= 0) continue;
+                    for (int j = i + 1; j < (int)enemies.size(); ++j) {
+                        if (enemies[j].hp <= 0) continue;
+                        Vector2 delta = Vector2Subtract(enemies[j].pos, enemies[i].pos);
+                        float dist = Vector2Length(delta);
+                        float minDist = enemies[i].radius + enemies[j].radius;
+                        if (dist > 0.0001f && dist < minDist) {
+                            float overlap = (minDist - dist) * 0.5f;
+                            Vector2 normal = Vector2Scale(delta, 1.0f / dist);
+                            enemies[i].pos = Vector2Subtract(enemies[i].pos, Vector2Scale(normal, overlap));
+                            enemies[j].pos = Vector2Add(enemies[j].pos, Vector2Scale(normal, overlap));
+                            enemies[i].pos = ClampToScreen(enemies[i].pos, enemies[i].radius, screenW, screenH);
+                            enemies[j].pos = ClampToScreen(enemies[j].pos, enemies[j].radius, screenW, screenH);
                         }
-
-                        enemies.erase(enemies.begin() + i);
-                    } else {
-                        ++aliveCount;
-                        ++i;
                     }
                 }
 
-                if (aliveCount == 0 && !choosingUpgrade && !choosingSuperUpgrade) {
-                    if (wave > bestWave) bestWave = wave;
-                    if (score > bestScore) bestScore = score;
-                    if (wave % 5 == 0) {
-                        RollSuperChoices(superChoices);
-                        choosingSuperUpgrade = true;
-                    } else {
-                        RollDraftChoices(draftChoices);
-                        choosingUpgrade = true;
+                for (int i = 0; i < (int)enemyProjectiles.size(); ++i) {
+                    EnemyProjectile& p = enemyProjectiles[i];
+                    p.life -= dt;
+                    p.pos = Vector2Add(p.pos, Vector2Scale(p.vel, dt));
+
+                    if (!isDashing) {
+                        float hitR = playerRadius + p.radius;
+                        if (Vector2DistanceSqr(playerPos, p.pos) <= hitR * hitR) {
+                            playerHp -= p.damage;
+                            screenShakeTimer = 0.12f;
+                            screenShakeMag = 5.0f;
+                            addPopup({playerPos.x, playerPos.y - 24.0f}, p.damage, false, false, false);
+                            p.life = 0.0f;
+                        }
                     }
+                }
+                enemyProjectiles.erase(std::remove_if(enemyProjectiles.begin(), enemyProjectiles.end(),
+                                                     [&](const EnemyProjectile& p) {
+                                                         return p.life <= 0.0f || p.pos.x < -30 || p.pos.x > screenW + 30 ||
+                                                                p.pos.y < -30 || p.pos.y > screenH + 30;
+                                                     }),
+                                     enemyProjectiles.end());
+
+                for (int i = 0; i < (int)enemies.size(); ++i) {
+                    if (enemies[i].hp <= 0) {
+                        int basePts = (enemies[i].type == EnemyType::COMMANDER) ? 350
+                                    : ((enemies[i].type == EnemyType::BRUISER) ? 140 : 80);
+                        float scoreMult = 1.0f + 0.10f * build.Get(PowerUpId::SPARK_VAMPIRISM);
+                        int gained = (int)(basePts * scoreMult);
+                        score += gained;
+                        if (score > bestScore) bestScore = score;
+
+                        int dropChance = 22 + 6 * build.Get(PowerUpId::VITALITY_SURGE);
+                        if (GetRandomValue(0, 99) < dropChance) {
+                            HealthPickup hpDrop;
+                            hpDrop.pos = enemies[i].pos;
+                            hpDrop.healAmount = 16 + 4 * build.Get(PowerUpId::VITALITY_SURGE);
+                            pickups.push_back(hpDrop);
+                        }
+                    }
+                }
+                enemies.erase(std::remove_if(enemies.begin(), enemies.end(),
+                                             [](const Enemy& e) { return e.hp <= 0; }),
+                              enemies.end());
+
+                for (int i = 0; i < (int)pickups.size(); ++i) {
+                    HealthPickup& pk = pickups[i];
+                    pk.timer += dt;
+                    float rSum = playerRadius + pk.radius + 6.0f;
+                    if (Vector2DistanceSqr(playerPos, pk.pos) <= rSum * rSum) {
+                        int healed = (int)fminf((float)(playerMaxHp - playerHp), (float)pk.healAmount);
+                        if (healed > 0) {
+                            playerHp += healed;
+                            addPopup({playerPos.x, playerPos.y - 24.0f}, healed, false, false, true);
+                        }
+                        audio.Play(audio.healPickup, 1.0f);
+                        pk.timer = pk.maxTimer;
+                    }
+                }
+                pickups.erase(std::remove_if(pickups.begin(), pickups.end(),
+                                             [](const HealthPickup& pk) { return pk.timer >= pk.maxTimer; }),
+                              pickups.end());
+
+                for (int i = 0; i < (int)popups.size(); ++i) {
+                    popups[i].timer += dt;
+                    popups[i].pos.y -= 36.0f * dt;
+                }
+                popups.erase(std::remove_if(popups.begin(), popups.end(),
+                                           [](const DamagePopup& p) { return p.timer >= p.maxTimer; }),
+                             popups.end());
+
+                for (int i = 0; i < (int)afterimages.size(); ++i) {
+                    afterimages[i].timer += dt;
+                }
+                afterimages.erase(std::remove_if(afterimages.begin(), afterimages.end(),
+                                                 [](const DashAfterimage& g) { return g.timer >= g.maxTimer; }),
+                                  afterimages.end());
+
+                for (int i = 0; i < (int)sparks.size(); ++i) {
+                    sparks[i].timer += dt;
+                    sparks[i].pos = Vector2Add(sparks[i].pos, Vector2Scale(sparks[i].vel, dt));
+                    sparks[i].vel = Vector2Scale(sparks[i].vel, powf(0.08f, dt));
+                }
+                sparks.erase(std::remove_if(sparks.begin(), sparks.end(),
+                                           [](const HitSpark& s) { return s.timer >= s.maxTimer; }),
+                             sparks.end());
+
+                if (enemies.empty() && !pendingUpgradeScreen && !choosingUpgrade && !choosingSuperUpgrade && playerHp > 0) {
+                    pendingUpgradeScreen = true;
+                    upgradeScreenDelayTimer = upgradeScreenDelayDuration;
                 }
             }
         }
@@ -1703,325 +1554,258 @@ int main() {
         }
 
         BeginDrawing();
-        ClearBackground(Color{16, 20, 32, 255});
+        ClearBackground(Color{16, 20, 30, 255});
 
-        for (int x = 0; x < screenW; x += 64) {
-            DrawLine(x + (int)shakeOffset.x, 0, x + (int)shakeOffset.x, screenH, Color{26, 33, 52, 255});
+        const int gridStep = 64;
+        for (int gx = 0; gx <= screenW; gx += gridStep) {
+            DrawLine(gx, 0, gx, screenH, Color{24, 30, 44, 255});
         }
-        for (int y = 0; y < screenH; y += 64) {
-            DrawLine(0, y + (int)shakeOffset.y, screenW, y + (int)shakeOffset.y, Color{26, 33, 52, 255});
-        }
-        Vector2 arenaCenter = {screenW * 0.5f + shakeOffset.x, screenH * 0.5f + shakeOffset.y};
-        DrawCircleLines((int)arenaCenter.x, (int)arenaCenter.y, 130.0f, Color{30, 42, 66, 255});
-        DrawCircleLines((int)arenaCenter.x, (int)arenaCenter.y, 250.0f, Color{26, 36, 58, 255});
-
-        for (const FireRingZone& ring : fireRings) {
-            float lifeRatio = Clamp(1.0f - (ring.timer / ring.maxTimer), 0.0f, 1.0f);
-            Vector2 rPos = Vector2Add(ring.pos, shakeOffset);
-            float pulse = 1.0f + 0.05f * sinf(ring.timer * 14.0f);
-            float r = ring.radius * pulse;
-            DrawCircleV(rPos, r, Fade(ORANGE, 0.14f * lifeRatio));
-            DrawCircleLines((int)rPos.x, (int)rPos.y, r, Fade(ORANGE, 0.85f * lifeRatio));
-            DrawCircleLines((int)rPos.x, (int)rPos.y, r - 6.0f, Fade(GOLD, 0.70f * lifeRatio));
+        for (int gy = 0; gy <= screenH; gy += gridStep) {
+            DrawLine(0, gy, screenW, gy, Color{24, 30, 44, 255});
         }
 
-        for (const HealthPickup& orb : pickups) {
-            float remaining = orb.maxTimer - orb.timer;
-            float alpha = (remaining < 2.0f) ? Clamp(remaining / 2.0f, 0.25f, 1.0f) : 1.0f;
-            float pulse = 1.0f + 0.14f * sinf(orb.timer * 7.0f);
-            Vector2 oPos = Vector2Add(orb.pos, shakeOffset);
-            float r = orb.radius * pulse;
-
-            DrawCircleV(oPos, r + 4.0f, Fade(GREEN, alpha * 0.28f));
-            DrawCircleV(oPos, r, Fade(Color{65, 225, 115, 255}, alpha));
-            DrawCircleLines((int)oPos.x, (int)oPos.y, r, Fade(RAYWHITE, alpha));
-            DrawLineEx({oPos.x - 4.0f, oPos.y}, {oPos.x + 4.0f, oPos.y}, 2.5f, Fade(RAYWHITE, alpha));
-            DrawLineEx({oPos.x, oPos.y - 4.0f}, {oPos.x, oPos.y + 4.0f}, 2.5f, Fade(RAYWHITE, alpha));
+        for (int i = 0; i < (int)fireRings.size(); ++i) {
+            const FireRingZone& z = fireRings[i];
+            float alpha = Clamp(1.0f - (z.timer / z.maxTimer), 0.15f, 0.85f);
+            Vector2 c = Vector2Add(z.pos, shakeOffset);
+            DrawCircleV(c, z.radius, Fade(ORANGE, 0.16f * alpha));
+            DrawCircleLines((int)c.x, (int)c.y, z.radius, Fade(ORANGE, 0.85f * alpha));
+            DrawCircleLines((int)c.x, (int)c.y, z.radius * 0.65f, Fade(YELLOW, 0.55f * alpha));
         }
 
-        for (const DashAfterimage& g : afterimages) {
-            float lifeRatio = Clamp(1.0f - (g.timer / g.maxTimer), 0.0f, 1.0f);
-            float ghostRadius = g.radius * (0.85f + 0.15f * lifeRatio);
-            Vector2 gPos = Vector2Add(g.pos, shakeOffset);
-            DrawExoSuitDefender(gPos, ghostRadius, g.aimDir,
-                                Fade(SKYBLUE, lifeRatio * 0.32f),
-                                Fade(WHITE, lifeRatio * 0.45f),
-                                Fade(YELLOW, lifeRatio * 0.45f),
-                                false, g.timer);
+        for (int i = 0; i < (int)pickups.size(); ++i) {
+            const HealthPickup& pk = pickups[i];
+            float blink = (pk.timer > pk.maxTimer - 2.0f) ? (0.45f + 0.55f * sinf(animTime * 20.0f)) : 1.0f;
+            Vector2 p = Vector2Add(pk.pos, shakeOffset);
+            DrawCircleV(p, pk.radius, Fade(GREEN, 0.85f * blink));
+            DrawCircleLines((int)p.x, (int)p.y, pk.radius, Fade(LIME, blink));
+            DrawRectangle((int)p.x - 2, (int)p.y - 6, 4, 12, Fade(RAYWHITE, blink));
+            DrawRectangle((int)p.x - 6, (int)p.y - 2, 12, 4, Fade(RAYWHITE, blink));
         }
 
-        for (const Enemy& e : enemies) {
-            Vector2 drawPos = Vector2Add(e.pos, shakeOffset);
-            Color baseColor = (e.type == EnemyType::COMMANDER) ? Color{125, 22, 82, 255}
-                            : (e.isRanged ? Color{92, 34, 128, 255}
-                            : ((e.type == EnemyType::BRUISER) ? Color{155, 36, 68, 255}
-                            : ((e.type == EnemyType::FLANKER) ? Color{195, 86, 38, 255}
-                            : Color{150, 38, 52, 255})));
-            Color trimColor = (e.type == EnemyType::COMMANDER) ? GOLD
-                            : (e.isRanged ? MAGENTA
-                            : ((e.type == EnemyType::BRUISER) ? GOLD
-                            : ((e.type == EnemyType::FLANKER) ? ORANGE : PINK)));
-            Color bodyColor = baseColor;
-            float drawRadius = e.radius;
-            Vector2 faceDir = (e.state == EnemyState::WINDUP || e.state == EnemyState::ATTACK)
-                              ? e.attackDir
-                              : Vector2Normalize(Vector2Subtract(playerPos, e.pos));
-            if (Vector2LengthSqr(faceDir) < 0.001f) faceDir = {0.0f, 1.0f};
+        for (int i = 0; i < (int)afterimages.size(); ++i) {
+            const DashAfterimage& g = afterimages[i];
+            float alpha = 0.45f * (1.0f - g.timer / g.maxTimer);
+            Vector2 gp = Vector2Add(g.pos, shakeOffset);
+            DrawExoSuitDefender(gp, g.radius, g.aimDir,
+                                Fade(SKYBLUE, alpha), Fade(GOLD, alpha * 0.85f), Fade(RAYWHITE, alpha),
+                                true, animTime);
+        }
 
-            if (e.state == EnemyState::WINDUP) {
-                float flashSpeed = (e.type == EnemyType::COMMANDER) ? 18.0f
-                                 : ((e.type == EnemyType::SKIRMISHER) ? 26.0f : 20.0f);
-                bodyColor = ((int)(e.stateTimer * flashSpeed) % 2 == 0) ? GOLD : ORANGE;
-                trimColor = YELLOW;
-                drawRadius = e.radius * 1.15f;
-                float teleLen = e.isRanged ? 165.0f
-                              : ((e.type == EnemyType::COMMANDER) ? 120.0f
-                              : ((e.type == EnemyType::BRUISER) ? 95.0f : 72.0f));
-                Vector2 telegraphEnd = Vector2Add(drawPos, Vector2Scale(e.attackDir, teleLen));
-                DrawLineEx(drawPos, telegraphEnd, e.isRanged ? 2.5f
-                                                 : ((e.type == EnemyType::COMMANDER) ? 5.5f : 3.5f),
-                           Fade(e.isRanged ? MAGENTA : YELLOW, 0.88f));
-            } else if (e.state == EnemyState::ATTACK) {
-                bodyColor = RED;
-                trimColor = YELLOW;
-            } else if (e.state == EnemyState::STAGGER) {
-                bodyColor = RAYWHITE;
-                trimColor = SKYBLUE;
+        if (attackTimer > 0.0f) {
+            int laserAxeStacks = build.GetSuper(SuperUpgradeId::LASER_AXE);
+            float reach = isDashStrike ? 98.0f : ((comboStep == 3) ? 92.0f : 78.0f);
+            float innerR = playerRadius + 4.0f;
+            float halfArc = isDashStrike ? 0.85f : ((comboStep == 3) ? 1.15f : 0.95f);
+            if (laserAxeStacks > 0) {
+                reach += 22.0f + (laserAxeStacks - 1) * 8.0f;
+                halfArc += 0.30f;
             }
-
-            if (e.hitFlashTimer > 0.0f) {
-                bodyColor = RAYWHITE;
-                trimColor = WHITE;
-            }
-
-            DrawCrabSilhouette(drawPos, drawRadius, e, bodyColor, trimColor, faceDir);
-
-            float hpRatio = Clamp((float)e.hp / (float)e.maxHp, 0.0f, 1.0f);
-            float barW = (e.type == EnemyType::COMMANDER) ? 62.0f
-                         : ((e.type == EnemyType::BRUISER) ? 44.0f : 32.0f);
-            float barH = (e.type == EnemyType::COMMANDER) ? 7.0f : 5.0f;
-            float barX = drawPos.x - barW * 0.5f;
-            float barY = drawPos.y - drawRadius - 15.0f;
-            DrawRectangle((int)barX, (int)barY, (int)barW, (int)barH, BLACK);
-            DrawRectangle((int)barX, (int)barY, (int)(barW * hpRatio), (int)barH,
-                          (e.type == EnemyType::COMMANDER) ? GOLD : (e.isRanged ? MAGENTA : RED));
-
-            int labelFont = (e.type == EnemyType::COMMANDER) ? 12 : 10;
-            Color labelColor = (e.type == EnemyType::COMMANDER) ? GOLD : (e.isRanged ? MAGENTA : RAYWHITE);
-            int labelW = MeasureText(e.name, labelFont);
-            DrawText(e.name, (int)drawPos.x - labelW / 2, (int)barY - (labelFont + 2), labelFont, labelColor);
-
-            if (debugOverlay) {
-                DrawCircleLines((int)drawPos.x, (int)drawPos.y, e.triggerRange, Fade(ORANGE, 0.45f));
-                DrawCircleLines((int)drawPos.x, (int)drawPos.y, e.radius + 12.0f, Fade(SKYBLUE, 0.45f));
-
-                if (Vector2LengthSqr(e.vel) > 1.0f) {
-                    Vector2 velEnd = Vector2Add(drawPos, Vector2Scale(e.vel, 0.12f));
-                    DrawLineEx(drawPos, velEnd, 2.0f, LIME);
-                }
-
-                const char* stName = EnemyStateLabel(e.state);
-                DrawText(TextFormat("%s %s %.2f", EnemyArchetypeName(e), stName, e.stateTimer),
-                         (int)drawPos.x - 42, (int)barY - 26, 11, YELLOW);
-                DrawText(TextFormat("cd:%.2f", e.attackCooldown), (int)drawPos.x - 20, (int)barY - 14, 11, SKYBLUE);
-            }
+            float progress = 1.0f - (attackTimer / attackMaxTimer);
+            bool flip = false;
+            Color fillCol = (laserAxeStacks > 0) ? Fade(GOLD, 0.32f)
+                          : (isDashStrike ? Fade(SKYBLUE, 0.30f)
+                          : ((comboStep == 3) ? Fade(GOLD, 0.32f) : Fade(RAYWHITE, 0.22f)));
+            Color edgeCol = (laserAxeStacks > 0) ? GOLD
+                          : (isDashStrike ? SKYBLUE
+                          : ((comboStep == 3) ? GOLD : RAYWHITE));
+            DrawSweepingSlashArc(Vector2Add(playerPos, shakeOffset), aimDir, innerR, reach + 10.0f,
+                                 halfArc, progress, flip, fillCol, edgeCol);
         }
 
-        for (const EnemyProjectile& proj : enemyProjectiles) {
-            Vector2 bPos = Vector2Add(proj.pos, shakeOffset);
-            DrawCircleV(bPos, proj.radius + 3.0f, Fade(proj.color, 0.30f));
-            DrawCircleV(bPos, proj.radius, proj.color);
-            DrawCircleLines((int)bPos.x, (int)bPos.y, proj.radius, RAYWHITE);
+        if (build.GetSuper(SuperUpgradeId::DEFENSE_DRONE) > 0) {
+            Vector2 dronePos = {
+                playerPos.x + cosf(droneOrbitAngle) * 34.0f + shakeOffset.x,
+                playerPos.y + sinf(droneOrbitAngle) * 34.0f + shakeOffset.y
+            };
+            DrawCircleV(dronePos, 7.5f, SKYBLUE);
+            DrawCircleLines((int)dronePos.x, (int)dronePos.y, 7.5f, RAYWHITE);
         }
 
         Vector2 pDraw = Vector2Add(playerPos, shakeOffset);
-        int axeRanks = build.GetSuper(SuperUpgradeId::LASER_AXE);
-        if (isDashStrike || comboStep > 0) {
-            float reach = (isDashStrike ? 92.0f : ((comboStep == 3) ? 80.0f : 64.0f)) + axeRanks * 14.0f;
-            float hitRadius = (isDashStrike ? 42.0f : ((comboStep == 3) ? 48.0f : 35.0f)) + axeRanks * 11.0f;
-            Vector2 slashCenter = Vector2Add(pDraw, Vector2Scale(aimDir, reach * 0.65f));
+        Color armorCol = isDashing ? SKYBLUE : Color{62, 148, 224, 255};
+        Color pauldronCol = isDashing ? RAYWHITE : Color{226, 178, 56, 255};
+        Color visorCol = (dashStrikeFollowupTimer > 0.0f) ? GOLD : Color{110, 245, 255, 255};
+        DrawExoSuitDefender(pDraw, playerRadius, aimDir, armorCol, pauldronCol, visorCol, isDashing, animTime);
 
-            float sweepProgress = (attackMaxTimer > 0.001f)
-                                  ? Clamp(1.0f - (attackTimer / attackMaxTimer), 0.0f, 1.0f)
-                                  : 1.0f;
-            float fadeOut = Clamp(attackTimer / fmaxf(attackMaxTimer * 0.55f, 0.04f), 0.25f, 1.0f);
+        if (dashStrikeFollowupTimer > 0.0f) {
+            DrawCircleLines((int)pDraw.x, (int)pDraw.y, playerRadius + 5.0f, GOLD);
+        }
 
-            float innerR = playerRadius + (isDashStrike ? 8.0f : 4.0f);
-            float outerR = innerR + (isDashStrike ? 54.0f : ((comboStep == 3) ? 52.0f : 40.0f)) + axeRanks * 16.0f;
-            float halfArc = (isDashStrike ? 0.68f : ((comboStep == 3) ? 1.15f : 0.92f)) + axeRanks * 0.42f;
-            if (halfArc > 2.35f) halfArc = 2.35f;
-            bool flipSweep = (comboStep == 2);
+        for (int i = 0; i < (int)enemies.size(); ++i) {
+            const Enemy& e = enemies[i];
+            Vector2 ePos = Vector2Add(e.pos, shakeOffset);
 
-            Color fillColor = (axeRanks > 0)
-                            ? Fade(GOLD, 0.36f * fadeOut)
-                            : (isDashStrike ? Fade(LIME, 0.36f * fadeOut)
-                            : ((comboStep == 3) ? Fade(GOLD, 0.40f * fadeOut)
-                            : Fade(SKYBLUE, 0.32f * fadeOut)));
-            Color edgeColor = (axeRanks > 0)
-                            ? Fade(ORANGE, 0.95f * fadeOut)
-                            : (isDashStrike ? Fade(RAYWHITE, 0.90f * fadeOut)
-                            : ((comboStep == 3) ? Fade(GOLD, 0.95f * fadeOut)
-                            : Fade(WHITE, 0.85f * fadeOut)));
+            if (e.state == EnemyState::WINDUP) {
+                bool uncounterable = (e.type == EnemyType::COMMANDER);
+                Color teleColor = uncounterable ? MAGENTA : RED;
+                float progress = Clamp(1.0f - (e.stateTimer / fmaxf(0.01f, e.windupDuration)), 0.0f, 1.0f);
+                float ringR = e.radius + 10.0f + (1.0f - progress) * 14.0f;
+                DrawCircleLines((int)ePos.x, (int)ePos.y, ringR, teleColor);
 
-            DrawSweepingSlashArc(pDraw, aimDir, innerR, outerR, halfArc, sweepProgress, flipSweep, fillColor, edgeColor);
+                if (uncounterable) {
+                    DrawText("NO COUNTER", (int)(ePos.x - 36.0f), (int)(ePos.y - e.radius - 30.0f), 12, MAGENTA);
+                }
+
+                if (e.isRanged) {
+                    Vector2 aimEnd = Vector2Add(ePos, Vector2Scale(e.attackDir, e.triggerRange));
+                    DrawLineEx(ePos, aimEnd, 1.6f, Fade(teleColor, 0.55f));
+                } else {
+                    Vector2 lungeEnd = Vector2Add(ePos, Vector2Scale(e.attackDir, e.radius + 26.0f));
+                    DrawLineEx(ePos, lungeEnd, 2.5f, teleColor);
+                }
+            }
+
+            Color bodyCol = (e.hitFlashTimer > 0.0f) ? RAYWHITE
+                          : ((e.state == EnemyState::WINDUP) ? Color{220, 75, 55, 255}
+                          : ((e.state == EnemyState::STAGGER) ? Color{130, 145, 175, 255}
+                          : ((e.type == EnemyType::COMMANDER) ? Color{145, 32, 48, 255}
+                          : ((e.type == EnemyType::BRUISER) ? Color{138, 66, 42, 255}
+                          : ((e.type == EnemyType::FLANKER) ? Color{178, 92, 42, 255}
+                          : Color{196, 56, 56, 255})))));
+            Color trimCol = (e.state == EnemyState::WINDUP) ? YELLOW
+                          : ((e.type == EnemyType::COMMANDER) ? GOLD
+                          : (e.isRanged ? VIOLET : RAYWHITE));
+
+            DrawCrabSilhouette(ePos, e.radius, e, bodyCol, trimCol, e.attackDir);
+
+            float barW = (e.type == EnemyType::COMMANDER) ? 68.0f : (e.radius * 2.0f);
+            float barH = (e.type == EnemyType::COMMANDER) ? 7.0f : 5.0f;
+            float hpPct = Clamp((float)e.hp / (float)fmax(1, e.maxHp), 0.0f, 1.0f);
+            int bx = (int)(ePos.x - barW * 0.5f);
+            int by = (int)(ePos.y - e.radius - ((e.type == EnemyType::COMMANDER) ? 18.0f : 13.0f));
+            DrawRectangle(bx, by, (int)barW, (int)barH, Color{35, 12, 16, 255});
+            DrawRectangle(bx, by, (int)(barW * hpPct), (int)barH,
+                          (e.type == EnemyType::COMMANDER) ? GOLD : RED);
+
+            if (e.type == EnemyType::COMMANDER) {
+                DrawText("CLAW LORD", bx, by - 14, 12, GOLD);
+            }
 
             if (debugOverlay) {
-                DrawCircleLines((int)slashCenter.x, (int)slashCenter.y, hitRadius, LIME);
+                DrawText(TextFormat("%s %.2f", EnemyStateLabel(e.state), e.stateTimer),
+                         (int)(ePos.x - 28.0f), (int)(ePos.y + e.radius + 4.0f), 11, YELLOW);
             }
         }
 
-        Color armorColor    = isDashing ? Color{95, 195, 240, 255}
-                            : (isDashStrike ? Color{85, 205, 165, 255} : Color{52, 132, 210, 255});
-        Color pauldronColor = (axeRanks > 0) ? GOLD : Color{115, 195, 255, 255};
-        Color visorColor    = isDashing ? YELLOW : Color{150, 245, 255, 255};
-        DrawExoSuitDefender(pDraw, playerRadius, aimDir, armorColor, pauldronColor, visorColor,
-                            isDashing, (float)GetTime());
-        if (debugOverlay) {
-            DrawCircleLines((int)pDraw.x, (int)pDraw.y, playerRadius, isDashing ? LIME : SKYBLUE);
+        for (int i = 0; i < (int)enemyProjectiles.size(); ++i) {
+            const EnemyProjectile& p = enemyProjectiles[i];
+            Vector2 pp = Vector2Add(p.pos, shakeOffset);
+            DrawCircleV(pp, p.radius, p.color);
+            DrawCircleLines((int)pp.x, (int)pp.y, p.radius, RAYWHITE);
         }
 
-        int droneRanks = build.GetSuper(SuperUpgradeId::DEFENSE_DRONE);
-        if (droneRanks > 0) {
-            int activeDrones = (droneRanks < 3) ? droneRanks : 3;
-            for (int d = 0; d < activeDrones; ++d) {
-                float a = droneOrbitAngle + (d * (2.0f * PI / (float)activeDrones));
-                Vector2 dPos = {
-                    pDraw.x + cosf(a) * 44.0f,
-                    pDraw.y + sinf(a) * 44.0f
-                };
-                DrawCircleV(dPos, 8.0f, SKYBLUE);
-                DrawCircleLines((int)dPos.x, (int)dPos.y, 8.0f, WHITE);
-                DrawCircleV(dPos, 3.0f, YELLOW);
+        for (int i = 0; i < (int)droneBolts.size(); ++i) {
+            const DroneBolt& b = droneBolts[i];
+            Vector2 bp = Vector2Add(b.pos, shakeOffset);
+            DrawCircleV(bp, b.radius, SKYBLUE);
+            DrawCircleV(bp, b.radius * 0.5f, RAYWHITE);
+        }
+
+        for (int i = 0; i < (int)sparks.size(); ++i) {
+            const HitSpark& s = sparks[i];
+            float alpha = Clamp(1.0f - (s.timer / s.maxTimer), 0.0f, 1.0f);
+            Vector2 sp = Vector2Add(s.pos, shakeOffset);
+            DrawCircleV(sp, s.size * alpha, Fade(s.color, alpha));
+        }
+
+        for (int i = 0; i < (int)popups.size(); ++i) {
+            const DamagePopup& p = popups[i];
+            float alpha = Clamp(1.0f - (p.timer / p.maxTimer), 0.0f, 1.0f);
+            Color col = p.isHeal ? Fade(LIME, alpha)
+                      : (p.isCounter ? Fade(LIME, alpha)
+                      : (p.isFinisher ? Fade(GOLD, alpha) : Fade(RAYWHITE, alpha)));
+            int fontSize = (p.isCounter || p.isFinisher) ? 22 : 17;
+            const char* txt = p.isHeal ? TextFormat("+%d", p.amount)
+                            : (p.isCounter ? TextFormat("COUNTER %d!", p.amount)
+                            : TextFormat("%d", p.amount));
+            DrawText(txt, (int)p.pos.x, (int)p.pos.y, fontSize, col);
+        }
+
+        DrawRectangle(16, 14, 224, 16, Color{30, 36, 52, 255});
+        float pHpPct = Clamp((float)playerHp / (float)fmax(1, playerMaxHp), 0.0f, 1.0f);
+        DrawRectangle(16, 14, (int)(224.0f * pHpPct), 16, GREEN);
+        DrawRectangleLines(16, 14, 224, 16, RAYWHITE);
+        DrawText(TextFormat("HP: %d / %d", playerHp, playerMaxHp), 22, 16, 12, BLACK);
+
+        float dashCdMax = baseDashCooldownMax * powf(0.86f, (float)build.Get(PowerUpId::TEMPEST_DASH));
+        float dashReadyPct = Clamp(1.0f - (dashCooldown / fmaxf(0.01f, dashCdMax)), 0.0f, 1.0f);
+        DrawRectangle(16, 35, 140, 8, Color{25, 30, 44, 255});
+        DrawRectangle(16, 35, (int)(140.0f * dashReadyPct), 8,
+                      (dashCooldown <= 0.0f) ? SKYBLUE : DARKBLUE);
+
+        DrawText(TextFormat("Wave: %d   Score: %d   Counters: %d", wave, score, countersLanded),
+                 16, 48, 18, RAYWHITE);
+        DrawText(TextFormat("Best Wave: %d   Best Score: %d   [M] Mute: %s",
+                            bestWave, bestScore, audio.muted ? "ON" : "OFF"),
+                 16, 70, 14, LIGHTGRAY);
+        DrawText(TextFormat("WASD Move | Arrows Aim | Space / Click Attack | Shift Dash | %s",
+                            FormatBuildSummary(build).c_str()),
+                 16, screenH - 26, 14, SKYBLUE);
+
+        if (pendingUpgradeScreen) {
+            const char* banner = (wave % 5 == 0)
+                ? "WAVE CLEARED! SUPER CORE UPGRADE INCOMING..."
+                : "WAVE CLEARED! CORE UPGRADE INCOMING...";
+            int bw = MeasureText(banner, 24);
+            DrawRectangle((screenW - bw) / 2 - 18, 108, bw + 36, 40, Fade(BLACK, 0.75f));
+            DrawText(banner, (screenW - bw) / 2, 116, 24, GOLD);
+        }
+
+        if (choosingUpgrade) {
+            DrawRectangle(0, 0, screenW, screenH, Fade(BLACK, 0.68f));
+            const char* header = "WAVE CLEARED - CHOOSE A CORE UPGRADE [1] [2] [3]";
+            int hw = MeasureText(header, 26);
+            DrawText(header, (screenW - hw) / 2, 125, 26, GOLD);
+
+            int cardW = 280;
+            int cardH = 185;
+            int gap = 28;
+            int totalW = cardW * 3 + gap * 2;
+            int startX = (screenW - totalW) / 2;
+            int cardY = 205;
+
+            for (int i = 0; i < 3; ++i) {
+                int cx = startX + i * (cardW + gap);
+                DrawRectangle(cx, cardY, cardW, cardH, Color{26, 33, 48, 255});
+                DrawRectangleLines(cx, cardY, cardW, cardH, draftChoices[i].accent);
+                DrawText(TextFormat("[%d] %s", i + 1, draftChoices[i].title), cx + 16, cardY + 20, 20, draftChoices[i].accent);
+                DrawText(draftChoices[i].statLine, cx + 16, cardY + 62, 15, RAYWHITE);
+                DrawText(TextFormat("Current Stacks: %d", build.Get(draftChoices[i].id)), cx + 16, cardY + 105, 15, LIGHTGRAY);
+                DrawText("+25% Max HP Heal on Pick", cx + 16, cardY + 142, 14, LIME);
             }
         }
 
-        for (const DroneBolt& bolt : droneBolts) {
-            Vector2 bPos = Vector2Add(bolt.pos, shakeOffset);
-            Vector2 bTail = Vector2Subtract(bPos, Vector2Scale(bolt.vel, 0.025f));
-            DrawLineEx(bTail, bPos, 3.5f, SKYBLUE);
-            DrawCircleV(bPos, bolt.radius, RAYWHITE);
-        }
+        if (choosingSuperUpgrade) {
+            DrawRectangle(0, 0, screenW, screenH, Fade(BLACK, 0.76f));
+            const char* header = "CLAW LORD DEFEATED - CHOOSE A SUPER CORE UPGRADE [1] [2] [3]";
+            int hw = MeasureText(header, 24);
+            DrawText(header, (screenW - hw) / 2, 120, 24, GOLD);
 
-        for (const HitSpark& s : sparks) {
-            float lifeRatio = Clamp(1.0f - (s.timer / s.maxTimer), 0.0f, 1.0f);
-            Vector2 sPos = Vector2Add(s.pos, shakeOffset);
-            Vector2 sTail = Vector2Subtract(sPos, Vector2Scale(s.vel, 0.03f));
-            DrawLineEx(sTail, sPos, fmaxf(2.0f, s.size * 0.65f * lifeRatio), Fade(s.color, lifeRatio));
-            DrawCircleV(sPos, fmaxf(1.5f, s.size * 0.45f * lifeRatio), Fade(RAYWHITE, lifeRatio));
-        }
+            int cardW = 286;
+            int cardH = 195;
+            int gap = 24;
+            int totalW = cardW * 3 + gap * 2;
+            int startX = (screenW - totalW) / 2;
+            int cardY = 200;
 
-        for (const DamagePopup& p : popups) {
-            float alpha = 1.0f - (p.timer / p.maxTimer);
-            char buf[24];
-            if (p.isHeal) {
-                snprintf(buf, sizeof(buf), "+%d HP", p.amount);
-                Vector2 pos = Vector2Add(p.pos, shakeOffset);
-                DrawText(buf, (int)pos.x - 18, (int)pos.y, 18, Fade(LIME, alpha));
-            } else {
-                Color c = p.isCounter ? Fade(LIME, alpha)
-                        : (p.isFinisher ? Fade(GOLD, alpha) : Fade(WHITE, alpha));
-                snprintf(buf, sizeof(buf), "%d", p.amount);
-                int fontSize = (p.isFinisher || p.isCounter) ? 24 : 18;
-                Vector2 pos = Vector2Add(p.pos, shakeOffset);
-                if (p.isCounter) {
-                    DrawText("COUNTER!", (int)pos.x - 28, (int)pos.y - 16, 13, Fade(GOLD, alpha));
-                }
-                DrawText(buf, (int)pos.x - 10, (int)pos.y, fontSize, c);
-            }
-        }
-
-        const char* waveTag = (wave % 5 == 0) ? " [COMMANDER WAVE!]" : "";
-        const char* muteTag = audio.muted ? " [MUTED]" : "";
-        DrawText(TextFormat("THE ABYSSAL CLAW INVASION!%s  |  Wave: %d  Score: %d  Best: %d  Counters: %d%s",
-                            waveTag, wave, score, bestWave, countersLanded, muteTag), 16, 12, 18,
-                 (wave % 5 == 0) ? GOLD : RAYWHITE);
-        DrawText(TextFormat("SHIELD/HULL HP: %d / %d", playerHp, playerMaxHp), 16, 36, 20, (playerHp > 30) ? GREEN : RED);
-        std::string buildHud = "Loadout: " + FormatBuildSummary(build);
-        DrawText(buildHud.c_str(), 16, 62, 14, GOLD);
-        DrawText("WASD: Move | J / Left Click: Slash / Dash-Strike | Space / Shift: Dash | M: Mute | F1: Debug",
-                 16, screenH - 28, 15, LIGHTGRAY);
-
-        if (debugOverlay) {
-            DrawRectangle(screenW - 255, 12, 240, 82, Fade(BLACK, 0.72f));
-            DrawRectangleLines(screenW - 255, 12, 240, 82, LIME);
-            DrawText("[F1 DEBUG OVERLAY: ON]", screenW - 245, 20, 14, LIME);
-            DrawText(TextFormat("Attackers: %d / %d", activeAttackers, maxSimultaneousAttackers), screenW - 245, 40, 14, RAYWHITE);
-            DrawText(TextFormat("HitStop: %.3fs  Combo: %d", hitStopTimer, comboStep), screenW - 245, 58, 14, GOLD);
-            DrawText(TextFormat("Dash: %s  CD: %.2f", isDashing ? "IFRAME" : (isDashStrike ? "STRIKE" : "READY"), dashCooldown), screenW - 245, 75, 13, SKYBLUE);
-        }
-
-        if (choosingSuperUpgrade && playerHp > 0) {
-            DrawRectangle(0, 0, screenW, screenH, Fade(BLACK, 0.78f));
-            DrawText(TextFormat("COMMANDER SLAIN — WAVE %d SUPER-UPGRADE", wave),
-                     screenW / 2 - 285, screenH / 2 - 128, 26, GOLD);
-            DrawText("Press [1], [2], or [3] (or click a super-mod) to arm your defender",
-                     screenW / 2 - 265, screenH / 2 - 90, 17, RAYWHITE);
-
-            float cardW = 290.0f;
-            float cardH = 132.0f;
-            float gap = 20.0f;
-            float totalW = cardW * 3.0f + gap * 2.0f;
-            float startX = (screenW - totalW) * 0.5f;
-            float cardY = screenH * 0.5f - cardH * 0.5f + 16.0f;
-            Vector2 m = GetMousePosition();
-
-            for (int s = 0; s < 3; ++s) {
-                Rectangle r = {startX + s * (cardW + gap), cardY, cardW, cardH};
-                bool hovered = CheckCollisionPointRec(m, r);
-                DrawRectangleRec(r, hovered ? Color{48, 36, 68, 245} : Color{28, 24, 46, 240});
-                DrawRectangleLinesEx(r, hovered ? 3.5f : 2.0f, superChoices[s].accent);
-
-                int nextRank = build.GetSuper(superChoices[s].id) + 1;
-                DrawText(TextFormat("[%d] %s (Mk.%d)", s + 1, superChoices[s].title, nextRank),
-                         (int)r.x + 14, (int)r.y + 16, 17, superChoices[s].accent);
-                DrawText(superChoices[s].statLine,
-                         (int)r.x + 14, (int)r.y + 52, 14, RAYWHITE);
-                DrawText("Also restores +25 HP & clears enemy fire",
-                         (int)r.x + 14, (int)r.y + 92, 12, LIME);
-            }
-        } else if (choosingUpgrade && playerHp > 0) {
-            DrawRectangle(0, 0, screenW, screenH, Fade(BLACK, 0.72f));
-            DrawText(TextFormat("SECTOR WAVE %d CLEARED — INSTALL EXO-MOD", wave),
-                     screenW / 2 - 285, screenH / 2 - 125, 26, GOLD);
-            DrawText("Press [1], [2], or [3] (or click a module) to deploy next swarm wave",
-                     screenW / 2 - 285, screenH / 2 - 88, 17, RAYWHITE);
-
-            float cardW = 290.0f;
-            float cardH = 126.0f;
-            float gap = 20.0f;
-            float totalW = cardW * 3.0f + gap * 2.0f;
-            float startX = (screenW - totalW) * 0.5f;
-            float cardY = screenH * 0.5f - cardH * 0.5f + 16.0f;
-            Vector2 m = GetMousePosition();
-
-            for (int s = 0; s < 3; ++s) {
-                Rectangle r = {startX + s * (cardW + gap), cardY, cardW, cardH};
-                bool hovered = CheckCollisionPointRec(m, r);
-                DrawRectangleRec(r, hovered ? Color{36, 48, 72, 245} : Color{24, 30, 46, 240});
-                DrawRectangleLinesEx(r, hovered ? 3.0f : 2.0f, draftChoices[s].accent);
-
-                int nextStack = build.Get(draftChoices[s].id) + 1;
-                DrawText(TextFormat("[%d] %s (Lv.%d)", s + 1, draftChoices[s].title, nextStack),
-                         (int)r.x + 14, (int)r.y + 16, 17, draftChoices[s].accent);
-                DrawText(draftChoices[s].statLine,
-                         (int)r.x + 14, (int)r.y + 52, 14, RAYWHITE);
-                DrawText("Also repairs +15 HP (+25 Max on Hull)",
-                         (int)r.x + 14, (int)r.y + 88, 12, LIGHTGRAY);
+            for (int i = 0; i < 3; ++i) {
+                int cx = startX + i * (cardW + gap);
+                DrawRectangle(cx, cardY, cardW, cardH, Color{34, 24, 46, 255});
+                DrawRectangleLines(cx, cardY, cardW, cardH, superChoices[i].accent);
+                DrawText(TextFormat("[%d] %s", i + 1, superChoices[i].title), cx + 16, cardY + 18, 19, superChoices[i].accent);
+                DrawText(superChoices[i].statLine, cx + 16, cardY + 58, 15, RAYWHITE);
+                DrawText(TextFormat("Super Core Stacks: %d", build.GetSuper(superChoices[i].id)), cx + 16, cardY + 102, 15, LIGHTGRAY);
+                DrawText("+25% Max HP Heal on Pick", cx + 16, cardY + 148, 14, LIME);
             }
         }
 
         if (playerHp <= 0) {
-            DrawRectangle(0, 0, screenW, screenH, Fade(BLACK, 0.78f));
-            DrawText("DEFENSE BREACHED", screenW / 2 - 195, screenH / 2 - 115, 42, RED);
-            DrawText(TextFormat("Wave Reached: %d   |   Best Wave: %d", wave, bestWave),
-                     screenW / 2 - 195, screenH / 2 - 52, 22, RAYWHITE);
-            DrawText(TextFormat("Final Score: %d   |   Best Score: %d   |   Counters: %d",
-                                score, bestScore, countersLanded),
-                     screenW / 2 - 275, screenH / 2 - 16, 20, GOLD);
-            std::string endBuild = FormatBuildSummary(build);
-            DrawText(endBuild.c_str(), screenW / 2 - (int)(endBuild.size() * 4.2f), screenH / 2 + 24, 16, SKYBLUE);
-            DrawText("Press R to redeploy against The Abyssal Claw Invasion!",
-                     screenW / 2 - 255, screenH / 2 + 68, 21, LIME);
+            DrawRectangle(0, 0, screenW, screenH, Fade(BLACK, 0.72f));
+            const char* go = "EXO-SUIT OFFLINE - PRESS [R] TO REDEPLOY";
+            DrawText(go, (screenW - MeasureText(go, 28)) / 2, screenH / 2 - 24, 28, RED);
+            DrawText(TextFormat("Reached Wave %d | Score %d | Best Wave %d", wave, score, bestWave),
+                     (screenW - 420) / 2, screenH / 2 + 16, 20, RAYWHITE);
         }
 
         EndDrawing();
